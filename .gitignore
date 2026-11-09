@@ -19,3 +19,6 @@ desktop.ini
 
 # 依赖
 node_modules/
+
+# 本机推送辅助脚本
+push.bat
