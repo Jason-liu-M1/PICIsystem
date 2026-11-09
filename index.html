@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PICI System · 外贸 PI / CI 制单</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="app-header no-print">
+  <div class="brand">
+    <span class="brand-mark">PI</span>
+    <div>
+      <h1>PICI System</h1>
+      <p class="brand-sub">Proforma / Commercial Invoice</p>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button class="tab active" data-page="invoice">制单</button>
+    <button class="tab" data-page="history">历史存档</button>
+    <button class="tab" data-page="customers">客户库</button>
+    <button class="tab" data-page="stats">统计</button>
+    <button class="tab" data-page="calendar">日历</button>
+    <button class="tab" data-page="settings">设置</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ============ 制单页 ============ -->
+<section id="page-invoice" class="page active">
+  <div class="editor no-print">
+
+    <div class="card">
+      <h2>单据信息</h2>
+      <div class="grid2">
+        <label class="field span2">公司抬头
+          <select id="f-company"></select>
+        </label>
+        <label class="field">单据类型
+          <select id="f-doctype">
+            <option value="PROFORMA">PROFORMA INVOICE</option>
+            <option value="COMMERCIAL">COMMERCIAL INVOICE</option>
+          </select>
+        </label>
+        <label class="field span2">客户名称 To:
+          <input id="f-customer" list="customer-list" placeholder="如 Acme Trading">
+          <datalist id="customer-list"></datalist>
+        </label>
+        <label class="field">单号 NO.（时间戳）
+          <span class="row-inline">
+            <input id="f-no">
+            <button id="btn-renew-no" class="mini" title="重新取当前时间">↻</button>
+          </span>
+        </label>
+        <label class="field">日期 DATE
+          <input id="f-date">
+        </label>
+        <label class="field">币种
+          <select id="f-currency">
+            <option value="USD">USD 美金</option>
+            <option value="RMB">RMB 人民币</option>
+          </select>
+        </label>
+        <label class="field">Color / Size 列
+          <select id="f-showcs">
+            <option value="1">有（保留两列）</option>
+            <option value="0">无（删除两列）</option>
+          </select>
+        </label>
+        <label class="field">Modelcode 列
+          <select id="f-showmv">
+            <option value="0">无</option>
+            <option value="1">有</option>
+          </select>
+        </label>
+        <label class="field">贸易术语
+          <select id="f-incoterm">
+            <option value="EXW">EXW</option>
+            <option value="FOB">FOB</option>
+          </select>
+        </label>
+        <label class="field">交期 Leadtime
+          <span class="row-inline">
+            <select id="f-leadmode" style="flex:0 0 88px">
+              <option value="days">按天数</option>
+              <option value="date">按日期</option>
+            </select>
+            <input id="f-leadtime" type="number" min="0" value="30" style="flex:1">
+            <input id="f-leaddate" type="date" style="flex:1;display:none">
+          </span>
+          <span class="hint" id="f-leadhint" style="margin:2px 0 0"></span>
+        </label>
+        <label class="field">是否含税金
+          <select id="f-taxon">
+            <option value="0">不含税</option>
+            <option value="1">含税</option>
+          </select>
+        </label>
+        <label class="field" id="wrap-taxpoint">税点 Tax point (%)
+          <input id="f-taxpoint" type="number" min="0" step="0.5" value="10">
+        </label>
+        <label class="field span2">金额大写 SAY TOTAL
+          <select id="f-say">
+            <option value="0">不显示</option>
+            <option value="1">显示（英文大写金额）</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>产品明细
+        <span class="head-btns">
+          <button id="btn-paste-items" class="mini">粘贴导入</button>
+          <button id="btn-add-item" class="mini">+ 添加一行</button>
+        </span>
+      </h2>
+      <div id="paste-box" class="paste-box" style="display:none">
+        <p class="hint">从 Excel / 邮件表格复制后粘贴（列顺序：PO · [Modelcode] · Model name · [Color] · [Size] · QTY · 单价；不含 Color/Size 时自动识别，也可只粘 型号·数量·单价）</p>
+        <textarea id="paste-text" rows="5" placeholder="每行一条产品，列之间用 Tab 分隔"></textarea>
+        <div class="row-inline">
+          <button id="btn-paste-apply" class="mini">导入</button>
+          <button id="btn-paste-cancel" class="mini">取消</button>
+          <label class="switch"><input type="checkbox" id="paste-append" checked><span>追加到现有行</span></label>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="edit-table" id="items-table">
+          <thead id="items-head"></thead>
+          <tbody id="items-body"></tbody>
+          <tfoot>
+            <tr>
+              <td colspan="99" class="sumline">
+                数量 <b id="sum-qty">0</b> 件 · 金额 <b id="sum-amount">0.00</b> <span id="sum-cur">USD</span><span id="sum-tax-wrap"> · 税额 <b id="sum-tax">0.00</b></span> · 总计 <b id="sum-total">0.00</b>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>备注 Remark <label class="switch"><input type="checkbox" id="f-remark-on" checked><span>显示</span></label></h2>
+      <textarea id="f-remark" rows="2" placeholder="有则填写，无则取消勾选"></textarea>
+    </div>
+
+    <div class="card">
+      <h2>条款 Terms <button id="btn-add-term" class="mini">+ 添加条款</button></h2>
+      <p class="hint">第 1、2 条随上方「贸易术语 / 交期」自动联动，可直接修改文本。</p>
+      <div id="terms-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>收款账户</h2>
+      <label class="field">选择账户
+        <select id="f-bank"></select>
+      </label>
+      <div id="bank-preview" class="bank-preview"></div>
+      <p class="hint">账户资料在「设置」页维护。</p>
+    </div>
+
+    <div class="actions">
+      <button id="btn-save" class="btn primary">保存到历史</button>
+      <button id="btn-undo" class="btn ghost" title="覆盖保存前会自动备份旧版本，误覆盖时点这里还原">撤回保存</button>
+      <button id="btn-xlsx" class="btn">导出 Excel</button>
+      <button id="btn-pdf" class="btn">导出 PDF</button>
+      <button id="btn-new" class="btn ghost">新建单据</button>
+    </div>
+  </div>
+
+  <div class="preview-wrap">
+    <div class="sheet" id="sheet"></div>
+  </div>
+</section>
+
+<!-- ============ 历史存档 ============ -->
+<section id="page-history" class="page">
+  <div class="card no-print">
+    <h2>历史 PI 存档 <button id="btn-undo-h" class="mini" title="撤回最近一次覆盖保存，恢复旧版本">撤回上次保存</button></h2>
+    <div class="table-scroll">
+      <table class="edit-table" id="history-table">
+        <thead><tr>
+          <th>单号 NO.</th><th>日期</th><th>客户</th><th>数量</th><th>金额</th><th>币种</th><th>保存时间</th><th>操作</th>
+        </tr></thead>
+        <tbody id="history-body"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="history-empty">暂无存档，制单后点击「保存到历史」。</p>
+  </div>
+</section>
+
+<!-- ============ 客户库 ============ -->
+<section id="page-customers" class="page">
+  <div class="card no-print">
+    <h2>客户库 <button id="btn-add-customer" class="mini">+ 新增客户</button></h2>
+    <div class="table-scroll">
+      <table class="edit-table" id="customers-table">
+        <thead><tr>
+          <th>名称</th><th>联系人</th><th>邮箱</th><th>电话</th><th>地址</th><th>通用模板</th><th>操作</th>
+        </tr></thead>
+        <tbody id="customers-body"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="customers-empty">暂无客户，点击「新增客户」。</p>
+  </div>
+</section>
+
+<!-- ============ 统计 ============ -->
+<section id="page-stats" class="page">
+  <div class="card no-print">
+    <h2>经营统计 <span class="hint" style="font-weight:400">按历史存档汇总</span></h2>
+    <div class="stat-cards" id="stat-cards"></div>
+  </div>
+  <div class="card no-print">
+    <h2>客户金额占比</h2>
+    <div id="stat-customer"></div>
+  </div>
+  <div class="card no-print">
+    <h2>月度金额（按单据日期）</h2>
+    <div id="stat-month"></div>
+  </div>
+</section>
+
+<!-- ============ 交货日历 ============ -->
+<section id="page-calendar" class="page">
+  <div class="card no-print">
+    <h2>
+      交货日历
+      <span class="head-btns">
+        <button id="cal-prev" class="mini">‹</button>
+        <span id="cal-title" style="min-width:120px;text-align:center;font-size:14px"></span>
+        <button id="cal-next" class="mini">›</button>
+        <button id="cal-today" class="mini">今天</button>
+        <button id="cal-wp" class="mini" title="把当前显示的月份设为桌面壁纸">设为壁纸</button>
+      </span>
+    </h2>
+    <div class="row-inline" style="margin-bottom:10px;flex-wrap:wrap">
+      <select id="cal-filter" style="max-width:220px"></select>
+      <label class="switch"><input type="checkbox" id="cal-est" checked><span>显示按天数推算的预计交货日（虚线）</span></label>
+      <span class="hint" style="margin:0">点击格子里的单据可直接打开</span>
+    </div>
+    <div class="cal-week">
+      <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+    </div>
+    <div class="cal-grid" id="cal-grid"></div>
+    <div class="cal-legend">
+      <span><i class="dot past"></i>已过期</span>
+      <span><i class="dot urgent"></i>7 天内</span>
+      <span><i class="dot soon"></i>30 天内</span>
+      <span><i class="dot later"></i>30 天以上</span>
+      <span><i class="dot est"></i>推算（单据日期+天数）</span>
+    </div>
+  </div>
+  <div class="card no-print">
+    <h2>本月交货清单</h2>
+    <div id="cal-list"></div>
+  </div>
+
+  <div class="card no-print">
+    <h2>桌面壁纸</h2>
+    <p class="hint">把当前显示的月份画成桌面壁纸，客户名、单号、交货日直接印在桌面上，抬眼就知道哪些货该交。<b>需通过 start.bat 启动</b>才能自动设置系统壁纸；双击 index.html 打开时请用「下载壁纸图片」手动设置。</p>
+    <div class="row-inline" style="flex-wrap:wrap;margin-bottom:10px">
+      <label class="field" style="flex:0 0 140px">风格
+        <select id="wp-theme">
+          <option value="light">浅色纸感</option>
+          <option value="dark">深色</option>
+        </select>
+      </label>
+      <label class="switch"><input type="checkbox" id="wp-avoid" checked><span>左侧避开桌面图标</span></label>
+      <label class="switch"><input type="checkbox" id="wp-auto"><span>打开软件 / 保存单据时自动刷新壁纸</span></label>
+    </div>
+    <div class="row-inline" style="flex-wrap:wrap">
+      <button id="btn-wallpaper" class="btn">设为桌面壁纸</button>
+      <button id="btn-wallpaper-dl" class="btn">下载壁纸图片</button>
+      <span class="hint" id="wp-hint" style="margin:0"></span>
+    </div>
+    <div id="wp-preview-wrap" style="display:none;margin-top:10px">
+      <img id="wp-preview" alt="壁纸预览" style="width:100%;border:2px solid var(--line);border-radius:var(--radius)">
+    </div>
+  </div>
+</section>
+
+<!-- ============ 设置 ============ -->
+<section id="page-settings" class="page">
+  <div class="settings-grid no-print">
+    <div class="card">
+      <h2>公司抬头（多主体）
+        <span class="head-btns">
+          <button id="btn-add-company" class="mini">+ 新增抬头</button>
+          <button id="btn-del-company" class="mini">删除当前</button>
+        </span>
+      </h2>
+      <label class="field">选择要编辑的抬头
+        <select id="s-company"></select>
+      </label>
+      <label class="field">公司名称<input id="s-name"></label>
+      <label class="field">网址<input id="s-website"></label>
+      <label class="field">地址<textarea id="s-address" rows="2"></textarea></label>
+      <label class="field">全局字体（预览 + Excel 统一）
+        <select id="s-font">
+          <option value="Arial">Arial（推荐，外贸通用）</option>
+          <option value="Calibri">Calibri</option>
+          <option value="Times New Roman">Times New Roman</option>
+          <option value="Microsoft YaHei">微软雅黑（中文发票常用）</option>
+          <option value="SimSun">宋体</option>
+        </select>
+      </label>
+      <label class="field">印章 / Logo 图片
+        <input type="file" id="s-logo" accept="image/*">
+      </label>
+      <p class="hint">印章会显示在银行信息上方，并嵌入导出的 Excel。</p>
+      <div class="row-inline"><img id="s-logo-preview" class="logo-preview" alt=""><button id="s-logo-clear" class="mini">移除</button></div>
+    </div>
+
+    <div class="card">
+      <h2>版式对齐微调 <button id="btn-align-reset" class="mini">恢复默认</button></h2>
+      <p class="hint">点「左 / 中 / 右」即时生效，<b>右侧预览和导出的 Excel 同步变化</b>。</p>
+      <div id="align-editor" class="align-editor"></div>
+    </div>
+
+    <div class="card">
+      <h2>文案替换 <button id="btn-text-reset" class="mini">恢复默认文案</button></h2>
+      <p class="hint">单据上所有<b>固定文字</b>都能改（表头列名、To: / NO.: / Total:、税点标签、Bank Information…）。留空即恢复默认。多语言客户（荷/德/西语）可直接在这里切换。</p>
+      <div id="text-editor" class="text-editor"></div>
+    </div>
+
+    <div class="card">
+      <h2>分块字体 <button id="btn-font-reset" class="mini">全部跟随全局</button></h2>
+      <p class="hint">默认全部跟随上面「全局字体」。想让<b>某一块单独换字体</b>（如公司名用 Times New Roman、表格仍用 Arial），在这里选即可；预览与 Excel 同步。</p>
+      <div id="font-editor" class="align-editor font-editor"></div>
+    </div>
+
+    <div class="card">
+      <h2>字号微调 <button id="btn-size-reset" class="mini">恢复默认</button></h2>
+      <p class="hint">单位 pt，直接填数字或用 −/+ 调。<b>字被挤到第二行时，把该区块调小即可</b>；预览与导出 Excel 同步。</p>
+      <div class="size-toolbar">
+        <button class="mini" id="btn-size-bulk-down">全部 −1</button>
+        <button class="mini" id="btn-size-bulk-up">全部 +1</button>
+        <button class="mini" id="btn-size-fit">一键防换行</button>
+        <span class="hint inline" id="size-fit-hint"></span>
+      </div>
+      <div id="size-editor" class="align-editor size-editor"></div>
+    </div>
+
+    <div class="card">
+      <h2>银行账户（三套）</h2>
+      <div class="tabs small">
+        <button class="tab active" data-bank="usd">美金账</button>
+        <button class="tab" data-bank="corp">内地公账</button>
+        <button class="tab" data-bank="personal">内地私账</button>
+      </div>
+      <label class="field">账户显示名称<input id="b-label"></label>
+      <div id="bank-rows"></div>
+      <button id="btn-add-bank-row" class="mini">+ 添加一行字段</button>
+    </div>
+
+    <div class="card">
+      <h2>默认条款模板</h2>
+      <p class="hint">新建单据时的默认条款，{INCOTERM} 与 {DAYS} 会被自动替换。</p>
+      <div id="default-terms"></div>
+      <button id="btn-add-default-term" class="mini">+ 添加条款</button>
+    </div>
+
+    <div class="card">
+      <h2>导出文件夹</h2>
+      <p class="hint">选定后，导出的 Excel 会直接写入该文件夹，无需每次另存（需通过 start.bat 启动，浏览器安全限制）。</p>
+      <div class="row-inline">
+        <button id="btn-pick-dir" class="btn">选择文件夹</button>
+        <span id="dir-label" class="hint" style="margin:0">未设置</span>
+      </div>
+      <button id="btn-clear-dir" class="mini" style="margin-top:8px">取消自动落盘</button>
+    </div>
+
+    <div class="card">
+      <h2>数据备份</h2>
+      <div class="actions">
+        <button id="btn-sync-folder" class="btn primary">同步数据到文件夹（换电脑带走）</button>
+        <button id="btn-export-json" class="btn">导出备份 (JSON)</button>
+        <label class="btn file-btn">导入数据<input type="file" id="btn-import-json" accept=".json" hidden></label>
+        <button id="btn-wipe" class="btn danger">清空全部数据</button>
+      </div>
+      <p class="hint">点「同步数据到文件夹」后，客户库 / 历史单据 / 抬头 / 银行账户 / 设置会写进 <b>assets\data.js</b>。<b>整个 PICIsystem 文件夹拷到别的电脑，打开就自动恢复</b>，不用再导入。<br>数据平时存在本机浏览器，建议定期同步一次。<br><b>注意</b>：「双击 index.html 打开」和「start.bat 打开」是两套独立的本机数据。切换打开方式前，先在原来的方式里点一次上面的同步按钮，换过来刷新即可看到同样的数据。</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div id="toast" class="toast no-print"></div>
+
+<script src="assets/logo.js"></script>
+<script src="assets/data.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="xlsx.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

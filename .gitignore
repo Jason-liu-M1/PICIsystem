@@ -1,0 +1,21 @@
+# 运行时产物
+__pycache__/
+*.pyc
+daily.log
+assets/wallpaper.png
+
+# 导出与测试产物
+test-*.xlsx
+e2e-export.xlsx
+size-export.xlsx
+wp-shot.png
+smoke.png
+calendar*.png
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 依赖
+node_modules/
