@@ -1,7 +1,7 @@
 /* 外贸 PI 制单系统 - 主逻辑 */
 'use strict';
 
-const LS_KEY = 'picisystem_demo_v1';
+const LS_KEY = 'pi_system_v1';
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
@@ -80,10 +80,11 @@ function defaultState() {
       sizes: Object.assign({}, (typeof window.PI_DEFAULT_SIZES === 'object' ? window.PI_DEFAULT_SIZES : {})),
       fonts: {},
       texts: {},
-      wp: { theme: 'light', avoid: true, auto: false },
+      wp: { theme: 'light', avoid: true, auto: true },
     },
     customers: [],
     pis: [],
+    memos: [],
   };
 }
 
@@ -110,6 +111,14 @@ function normalize(s) {
     }),
     customers: s.customers || [],
     pis: s.pis || [],
+    memos: (Array.isArray(s.memos) ? s.memos : []).map(m => ({
+      id: String(m.id || ('m' + Math.random().toString(36).slice(2, 9))),
+      text: String(m.text || ''),
+      due: String(m.due || ''),
+      done: !!m.done,
+      createdAt: Number(m.createdAt) || Date.now(),
+      doneAt: Number(m.doneAt) || 0,
+    })).filter(m => m.text),
     exportDirName: s.exportDirName || '',
   };
 }
@@ -170,6 +179,7 @@ function save() {
   state.__savedAt = Date.now();
   try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { console.warn(e); }
   autoMirror();
+  autoBackup();
 }
 
 /* 打开软件时把当前数据推一次到 data.js（不改 __savedAt，避免反复“载入文件数据”提示）；
@@ -186,7 +196,7 @@ function mirrorNow() {
 /* 随文件夹携带的数据快照（assets/data.js）比本机新时自动载入 */
 function applyFolderSeed() {
   const seed = window.PI_SEED_DATA;
-  if (!seed || typeof seed !== 'object' || !Object.keys(seed).length) return false;
+  if (!seed || typeof seed !== 'object' || !seed.companies) return false;
   const raw = localStorage.getItem(LS_KEY);
   let localAt = 0;
   try { localAt = Number((JSON.parse(raw || '{}').__savedAt) || 0); } catch (e) { localAt = 0; }
@@ -214,6 +224,20 @@ function nowParts() {
     no: `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}`,
     date: `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`,
   };
+}
+/* 单号去重：yyyyMMddHHmm 同一分钟里连开多张单时自动 +1 分钟 */
+function uniquePiNo(no) {
+  const taken = n => (state.pis || []).some(p => String(p.no) === String(n));
+  let t = String(no || '');
+  if (!taken(t)) return t;
+  for (let i = 0; i < 600; i++) {
+    const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(t);
+    if (!m) return t + '-' + (i + 1);
+    const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5] + 1);
+    t = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}`;
+    if (!taken(t)) return t;
+  }
+  return t;
 }
 function fmtMoney(n) {
   return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -274,6 +298,51 @@ function mapPastedRow(cols) {
   return row;
 }
 
+/* 表头识别：从 Excel 连表头一起复制时，按关键词自动对应列 */
+const PASTE_HEAD_PATTERNS = [
+  ['ctn', /^(ctn|ctnno|c\/?no|cartonno|箱号|箱)$/],
+  ['model', /^(p\/n|pn|partno|itemno|item|型号|品名|产品名称)$/],
+  ['modelcode', /^(materialcode|material|code|modelcode|itemcode|编码|物料编码|产品编码|货号)$/],
+  ['color', /^(color|colour|颜色)$/],
+  ['po', /^(po|pono|po#|ponumber|订单号|客户po)$/],
+  ['ctns', /^(ctns|carton|cartons|ctnqty|箱数|外箱数)$/],
+  ['qty', /^(qty|quantity|pcs|数量)$/],
+  ['nw', /^(nw|nwkg|netweight|净重)$/],
+  ['gw', /^(gw|gwkg|grossweight|毛重)$/],
+  ['meas', /^(meas|meascm|measurement|measurements|尺寸|箱规|外箱尺寸|体积)$/],
+  ['price', /^(price|unitprice|单价|价格)$/],
+];
+function detectPasteHeader(cols) {
+  const keys = cols.map(raw => {
+    const s = String(raw || '').toLowerCase().replace(/[\s.()（）:：'"’]/g, '');
+    if (!s) return '';
+    const hit = PASTE_HEAD_PATTERNS.find(([, re]) => re.test(s));
+    return hit ? hit[0] : '';
+  });
+  return keys.filter(Boolean).length >= 2 ? keys : null;
+}
+const PL_FIELD_ORDER = ['ctn', 'model', 'modelcode', 'color', 'po', 'ctns', 'qty', 'nw', 'gw', 'meas'];
+function isBlankItem(it) {
+  if (!it) return true;
+  return !['po', 'model', 'modelcode', 'color', 'price', 'ctns', 'nw', 'gw', 'meas', 'size']
+    .some(k => String(it[k] || '').trim());
+}
+function blankItem() {
+  return { ctn: '', po: '', model: '', modelcode: '', color: '', size: '', qty: '', price: '', ctns: '', nw: '', gw: '', meas: '' };
+}
+function numCell(v) {
+  return String(v == null ? '' : v).replace(/[,\s￥$€£]/g, '');
+}
+function itemFromMapped(cols, map) {
+  const it = blankItem();
+  cols.forEach((v, i) => {
+    const k = map[i];
+    if (!k) return;
+    it[k] = (k === 'qty' || k === 'price' || k === 'ctns' || k === 'nw' || k === 'gw') ? numCell(v) : v;
+  });
+  return it;
+}
+
 /* 客户模板 */
 function applyTemplate(cust) {
   const t = cust.template;
@@ -303,7 +372,9 @@ function newPI() {
     currency: 'USD', showCS: true, showMC: false, incoterm: 'EXW', leadtime: 30,
     leadMode: 'days', leadDate: '',
     taxOn: false, taxPoint: 10, sayTotal: false,
-    items: [ { po: '', model: '', modelcode: '', color: '', size: '', qty: 1, price: '' } ],
+    done: false,
+    showPL: false, plHsCode: '', plOrigin: 'China', plDestination: '', plCno: '', plShipTo: '',
+    items: [ { po: '', model: '', modelcode: '', color: '', size: '', qty: 1, price: '', ctns: '', nw: '', gw: '', meas: '' } ],
     remarkOn: true, remark: '',
     terms: state.defaultTerms.map(x => x.replaceAll('{INCOTERM}', 'EXW').replaceAll('{DAYS}', '30')),
     bankKey: 'usd',
@@ -398,6 +469,7 @@ $$('.app-header .tab').forEach(btn => {
     if (btn.dataset.page === 'customers') renderCustomers();
     if (btn.dataset.page === 'stats') renderStats();
     if (btn.dataset.page === 'calendar') renderCalendar();
+    if (btn.dataset.page === 'memo') renderMemos();
     if (btn.dataset.page === 'settings') renderSettings();
   });
 });
@@ -407,12 +479,26 @@ function bindEditor() {
   $('#f-customer').addEventListener('input', e => { cur.customer = e.target.value; renderPreview(); });
   $('#f-customer').addEventListener('change', e => {
     const name = e.target.value.trim();
-    const cust = state.customers.find(c => (c.name || '').trim() === name);
-    if (cust && cust.template) {
+    cur.customer = name;
+    const cust = custOf(name);
+    if (!cust) { renderPreview(); return; }
+    /* 出货习惯：只填空字段，不覆盖手填内容 */
+    const fills = [];
+    if (!cur.plDestination && cust.country) { cur.plDestination = cust.country; fills.push('目的国'); }
+    if (!cur.plHsCode && cust.hsCode) { cur.plHsCode = cust.hsCode; fills.push('HS CODE'); }
+    if (!cur.plShipTo && cust.shipTo) { cur.plShipTo = cust.shipTo; fills.push('SHIP TO'); }
+    if (fills.length) {
+      if ($('#f-pldest')) $('#f-pldest').value = cur.plDestination || '';
+      if ($('#f-plhs')) $('#f-plhs').value = cur.plHsCode || '';
+      if ($('#f-plshipto')) $('#f-plshipto').value = cur.plShipTo || '';
+    }
+    if (cust.template) {
       const t = cust.template;
       const brief = [t.incoterm, t.currency, t.taxOn ? `含税${t.taxPoint}%` : '不含税', state.banks[t.bankKey] ? state.banks[t.bankKey].label : ''].filter(Boolean).join(' / ');
-      if (confirm(`检测到「${name}」已保存通用模板：${brief}\n\n是否导入？`)) applyTemplate(cust);
+      if (confirm(`检测到「${name}」已保存制单模板：${brief}\n\n是否套用？`)) applyTemplate(cust);
     }
+    if (fills.length) toast(`已按「${name}」的出货习惯带出：${fills.join('、')}`);
+    renderPreview();
   });
   $('#f-no').addEventListener('input', e => { cur.no = e.target.value; renderPreview(); });
   $('#f-date').addEventListener('input', e => { cur.date = e.target.value; renderPreview(); });
@@ -454,9 +540,90 @@ function bindEditor() {
   $('#f-bank').addEventListener('change', e => { cur.bankKey = e.target.value; renderBankPreview(); renderPreview(); });
 
   $('#btn-add-item').addEventListener('click', () => {
-    cur.items.push({ po: '', model: '', modelcode: '', color: '', size: '', qty: 1, price: '' });
+    cur.items.push({ po: '', model: '', modelcode: '', color: '', size: '', qty: 1, price: '', ctns: '', nw: '', gw: '', meas: '' });
     renderItemsBody(); renderPreview();
   });
+
+  /* 装箱列（Packing List 用） */
+  $('#f-showpl').addEventListener('change', e => {
+    cur.showPL = e.target.checked;
+    if ($('#pl-batch')) $('#pl-batch').style.display = cur.showPL ? '' : 'none';
+    renderItemsHead(); renderItemsBody();
+  });
+  /* 批量填充装箱数据 */
+  if ($('#btn-pl-batch')) $('#btn-pl-batch').addEventListener('click', () => {
+    const meas = ($('#plb-meas').value || '').trim();
+    const nw = ($('#plb-nw').value || '').trim();
+    const gw = ($('#plb-gw').value || '').trim();
+    if (!meas && !nw && !gw) { toast('先填箱规或重量'); return; }
+    const onlyEmpty = $('#plb-empty').checked;
+    let n = 0;
+    cur.items.forEach(it => {
+      let changed = false;
+      if (meas && (!onlyEmpty || !it.meas)) { it.meas = meas; changed = true; }
+      if (nw && (!onlyEmpty || !it.nw)) { it.nw = nw; changed = true; }
+      if (gw && (!onlyEmpty || !it.gw)) { it.gw = gw; changed = true; }
+      if (changed) n++;
+    });
+    renderItemsBody(); renderPreview();
+    toast(n ? `已套用到 ${n} 行` : '没有可填充的行');
+  });
+  /* 完单状态 */
+  $('#f-done').addEventListener('change', e => {
+    cur.done = e.target.checked;
+    toast(cur.done ? '已标记完单：日历与壁纸里会变成绿色' : '已改回未完单');
+    if (state.pis.some(p => p.id === cur.id)) {
+      const p = state.pis.find(x => x.id === cur.id);
+      p.done = cur.done; save(); renderHistory();
+    }
+    if ($('#wp-auto') && $('#wp-auto').checked) buildWallpaper(true, true).catch(() => {});
+  });
+  ['plhs', 'plorigin', 'pldest', 'plcno'].forEach(k => {
+    const el = $('#f-' + k);
+    if (!el) return;
+    el.addEventListener('input', e => {
+      const map = { plhs: 'plHsCode', plorigin: 'plOrigin', pldest: 'plDestination', plcno: 'plCno', plshipto: 'plShipTo' };
+      cur[map[k]] = e.target.value;
+    });
+  });
+  /* PI -> CI 一键转换：两张单互相标注，PI 默认隐藏，日历/壁纸只算 CI 一次 */
+  $('#btn-to-ci').addEventListener('click', () => {
+    if (!cur.customer.trim()) { toast('请先填写客户名称'); return; }
+    if (cur.docType === 'COMMERCIAL') { toast('当前已经是 CI 了；转 CI 只针对 PI'); return; }
+    /* 源 PI 先落进存档，否则关联无对象 */
+    const tt0 = piTotals(cur);
+    const srcSnap = JSON.parse(JSON.stringify(cur));
+    srcSnap.totalQty = tt0.qty; srcSnap.totalAmount = tt0.total;
+    srcSnap.savedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+    let srcIdx = state.pis.findIndex(p => p.id === srcSnap.id);
+    if (srcIdx < 0) { state.pis.unshift(srcSnap); srcIdx = 0; } else { state.pis[srcIdx] = srcSnap; }
+    const src = state.pis[srcIdx];
+    if (src.supersededBy) {
+      const old = state.pis.find(x => x.id === src.supersededBy);
+      if (!confirm(`这张 PI 已经转成过 CI ${old ? old.no : ''}。\n再转一次会生成第二张 CI，确定继续？`)) return;
+    }
+
+    const t = nowParts();
+    const copy = JSON.parse(JSON.stringify(src));
+    delete copy.supersededBy; delete copy.supersededNo;
+    copy.id = 'pi_' + Date.now();
+    copy.docType = 'COMMERCIAL';
+    copy.no = uniquePiNo(t.no); copy.date = t.date;
+    copy.savedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+    copy.fromPiId = src.id; copy.fromNo = src.no;
+    const tt = piTotals(copy);
+    copy.totalQty = tt.qty; copy.totalAmount = tt.total;
+
+    src.supersededBy = copy.id; src.supersededNo = copy.no;
+    state.pis.unshift(copy);
+    save(); renderHistory();
+    cur = JSON.parse(JSON.stringify(copy)); lastIncoterm = cur.incoterm;
+    fillEditor();
+    if ($('#wp-auto') && $('#wp-auto').checked) buildWallpaper(true, true).catch(() => {});
+    toast(`已生成 CI ${copy.no}；PI ${src.no} 已归档，勾选「显示已转 CI 的 PI」可查看`);
+  });
+  /* 导出 Packing List */
+  $('#btn-pl').addEventListener('click', () => exportPl(cur));
 
   $('#btn-paste-items').addEventListener('click', () => {
     $('#paste-box').style.display = $('#paste-box').style.display === 'none' ? '' : 'none';
@@ -465,15 +632,40 @@ function bindEditor() {
   $('#btn-paste-apply').addEventListener('click', () => {
     const text = $('#paste-text').value;
     if (!text.trim()) { toast('请先粘贴内容'); return; }
-    const rows = text.trim().split(/\r?\n/).map(l => l.split('\t').map(x => x.trim())).filter(r => r.some(x => x));
+    let rows = text.trim().split(/\r?\n/).map(l => l.split('\t').map(x => x.trim())).filter(r => r.some(x => x));
     if (!rows.length) { toast('未识别到有效行'); return; }
-    const parsed = rows.map(mapPastedRow).filter(r => r.model || r.qty !== '' || r.price !== '');
-    if (!parsed.length) { toast('未识别到有效产品行'); return; }
+
+    /* 1. 先看第一行是不是表头 */
+    let map = detectPasteHeader(rows[0]);
+    const gotHeader = !!map;
+    if (gotHeader) rows = rows.slice(1);
+    if (!rows.length) { toast('只粘到表头，没有数据行'); return; }
+
+    /* 2. 没有表头时按所选格式推断列 */
+    const mode = $('#paste-mode') ? $('#paste-mode').value : 'auto';
+    const width = rows[0].length;
+    if (!map) {
+      const wantPL = mode === 'pl' || (mode === 'auto' && cur.showPL && width >= 8);
+      if (wantPL) map = PL_FIELD_ORDER.slice(0, Math.min(width, PL_FIELD_ORDER.length));
+    }
+
+    const parsed = rows.map(r => (map ? itemFromMapped(r, map) : mapPastedRow(r)))
+      .filter(r => (r.model || r.modelcode || r.po || r.qty !== '') && !(r.qty === '' && r.price === '' && r.ctns === '' && !r.model));
+
+    if (!parsed.length) { toast('未识别到有效产品行，检查一下列是否对得上'); return; }
     const append = $('#paste-append').checked;
-    cur.items = append ? cur.items.concat(parsed) : parsed;
-    renderItemsBody(); renderPreview();
+    /* 追加时清掉原来的空白行，避免粘完多出一行空行 */
+    const base = append ? cur.items.filter(it => !isBlankItem(it)) : [];
+    cur.items = base.concat(parsed);
+    if (!cur.showPL && parsed.some(r => r.ctns || r.meas || r.nw || r.gw)) {
+      cur.showPL = true;
+      if ($('#f-showpl')) $('#f-showpl').checked = true;
+      if ($('#pl-batch')) $('#pl-batch').style.display = '';
+    }
+    renderItemsHead(); renderItemsBody(); renderPreview();
     $('#paste-box').style.display = 'none'; $('#paste-text').value = '';
-    toast(`已导入 ${parsed.length} 行明细`);
+    const kind = map && map.includes('ctns') ? '装箱' : 'PI';
+    toast(`已导入 ${parsed.length} 行${gotHeader ? '（按表头识别）' : ''}${kind === '装箱' ? '，装箱列已自动打开' : ''}`);
   });
   $('#btn-add-term').addEventListener('click', () => {
     cur.terms.push(''); renderTerms(); renderPreview();
@@ -504,6 +696,14 @@ function fillEditor() {
   $('#f-say').value = cur.sayTotal ? '1' : '0';
   $('#f-doctype').value = cur.docType || 'PROFORMA';
   $('#f-showmv').value = cur.showMC ? '1' : '0';
+  if ($('#f-showpl')) $('#f-showpl').checked = !!cur.showPL;
+  if ($('#pl-batch')) $('#pl-batch').style.display = cur.showPL ? '' : 'none';
+  if ($('#f-done')) $('#f-done').checked = !!cur.done;
+  if ($('#f-plhs')) $('#f-plhs').value = cur.plHsCode || '';
+  if ($('#f-plorigin')) $('#f-plorigin').value = cur.plOrigin || 'China';
+  if ($('#f-pldest')) $('#f-pldest').value = cur.plDestination || '';
+  if ($('#f-plcno')) $('#f-plcno').value = cur.plCno || '';
+  if ($('#f-plshipto')) $('#f-plshipto').value = cur.plShipTo || '';
   renderCompanySelect(); $('#f-company').value = cur.companyId || state.companyId;
   renderBankSelect(); $('#f-bank').value = cur.bankKey;
   renderBankPreview();
@@ -512,13 +712,28 @@ function fillEditor() {
 }
 
 /* ---------- 明细表 ---------- */
+const PL_COLS = [
+  { key: 'ctns', title: 'CTNS' },
+  { key: 'nw', title: 'N.W' },
+  { key: 'gw', title: 'G.W' },
+  { key: 'meas', title: 'Meas(CM)' },
+];
 function renderItemsHead() {
   const cols = piColumns(cur, getTexts()).filter(c => c.key !== 'no');
-  const th = cols.map(c => {
+  let th = '';
+  cols.forEach(c => {
     const t = (c.key === 'price' || c.key === 'amount') ? `${c.title} (${cur.currency})` : c.title.replace('\n', ' ');
-    return `<th>${esc(t)}</th>`;
-  }).join('');
+    if (c.key === 'qty' && cur.showPL) {
+      th += PL_COLS.map(p => `<th class="pl-col">${p.title}</th>`).join('');
+    }
+    th += `<th class="c-${c.key}">${esc(t)}</th>`;
+  });
   $('#items-head').innerHTML = '<tr>' + th + '<th></th></tr>';
+  /* 装箱列一开，列数翻倍，给表格一个最小宽度，让容器横向滚动而不是把输入框压扁 */
+  const tbl = $('#items-table');
+  if (tbl) tbl.style.minWidth = cur.showPL ? '850px' : '660px';
+  const page = $('#page-invoice');
+  if (page) page.classList.toggle('pl-mode', !!cur.showPL);
 }
 function renderItemsBody() {
   const body = $('#items-body');
@@ -529,12 +744,16 @@ function renderItemsBody() {
     const amount = (Number(it.qty) || 0) * (Number(it.price) || 0);
     let tds = '';
     cols.forEach(c => {
-      if (c.key === 'amount') tds += `<td class="row-amount" id="amt-${i}">${fmtMoney(amount)}</td>`;
-      else if (c.key === 'qty') tds += `<td><input data-i="${i}" data-k="qty" type="number" min="0" value="${esc(it.qty)}"></td>`;
-      else if (c.key === 'price') tds += `<td><input data-i="${i}" data-k="price" type="number" min="0" step="0.01" value="${esc(it.price)}"></td>`;
-      else tds += `<td><input data-i="${i}" data-k="${c.key}" value="${esc(it[c.key] || '')}" placeholder="${esc(c.title)}"></td>`;
+      if (c.key === 'qty' && cur.showPL) {
+        tds += PL_COLS.map(p =>
+          `<td class="pl-col"><input data-i="${i}" data-k="${p.key}" value="${esc(it[p.key] || '')}" placeholder="${p.title}"></td>`).join('');
+      }
+      if (c.key === 'amount') tds += `<td class="c-amount row-amount" id="amt-${i}">${fmtMoney(amount)}</td>`;
+      else if (c.key === 'qty') tds += `<td class="c-qty"><input data-i="${i}" data-k="qty" type="number" min="0" value="${esc(it.qty)}"></td>`;
+      else if (c.key === 'price') tds += `<td class="c-price"><input data-i="${i}" data-k="price" type="number" min="0" step="0.01" value="${esc(it.price)}"></td>`;
+      else tds += `<td class="c-${c.key}"><input data-i="${i}" data-k="${c.key}" value="${esc(it[c.key] || '')}" placeholder="${esc(c.title)}"></td>`;
     });
-    tds += `<td><button class="del-btn" data-del="${i}" title="删除行">×</button></td>`;
+    tds += `<td class="row-ops">${(i > 0 && cur.showPL) ? `<button class="fill-btn" data-fill="${i}" title="沿用上一行的箱规/净重/毛重/箱数">↓</button>` : ''}<button class="del-btn" data-del="${i}" title="删除行">×</button></td>`;
     tr.innerHTML = tds;
     body.appendChild(tr);
   });
@@ -548,10 +767,18 @@ function renderItemsBody() {
       syncSum(); renderPreview();
     });
   });
+  body.querySelectorAll('[data-fill]').forEach(btn => btn.addEventListener('click', e => {
+    const i = +e.currentTarget.dataset.fill;
+    const prev = cur.items[i - 1], it = cur.items[i];
+    if (!prev || !it) return;
+    ['ctns', 'nw', 'gw', 'meas'].forEach(k => { if (prev[k]) it[k] = prev[k]; });
+    renderItemsBody(); renderPreview();
+    toast('已沿用上一行的装箱数据');
+  }));
   body.querySelectorAll('.del-btn').forEach(btn => {
     btn.addEventListener('click', e => {
       cur.items.splice(+e.target.dataset.del, 1);
-      if (!cur.items.length) cur.items.push({ po: '', model: '', color: '', size: '', qty: 1, price: '' });
+      if (!cur.items.length) cur.items.push({ po: '', model: '', color: '', size: '', qty: 1, price: '', ctns: '', nw: '', gw: '', meas: '' });
       renderItemsBody(); renderPreview();
     });
   });
@@ -732,19 +959,41 @@ function syncUndoBtn() {
       : '覆盖保存前会自动备份旧版本，误覆盖时点这里还原';
   });
 }
+/* 历史表格里的 PO 单元格：遇到「∙」分隔折两行，PO 号加粗，便于扫读 */
+function poCellHtml(po) {
+  if (!po) return '<span style="color:#bbb">—</span>';
+  const seg = po.split(/\s*[∙·]\s*/).filter(Boolean);
+  if (seg.length >= 2) {
+    return `<span class="po-txt"><b>${esc(seg[0])}</b><br><span class="po-sub">${esc(seg.slice(1).join(' · '))}</span></span>`;
+  }
+  return `<span class="po-txt">${esc(po)}</span>`;
+}
 function renderHistory() {
   const body = $('#history-body');
-  $('#history-empty').style.display = state.pis.length ? 'none' : 'block';
+  const showSup = $('#hist-show-superseded') ? $('#hist-show-superseded').checked : false;
+  const rows = (state.pis || []).filter(p => showSup || !p.supersededBy);
+  $('#history-empty').style.display = rows.length ? 'none' : 'block';
   body.innerHTML = '';
-  state.pis.forEach(p => {
+  rows.forEach(p => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${esc(p.no)}</td><td>${esc(p.date)}</td><td>${esc(p.customer)}</td>
-      <td>${fmtQty(p.totalQty)}</td><td>${fmtMoney(p.totalAmount)}</td><td>${esc(p.currency)}</td><td>${esc(p.savedAt || '')}</td>
+    const isCI = p.docType === 'COMMERCIAL';
+    const rel = p.fromNo ? `← 源自 ${p.fromNo}` : (p.supersededNo ? `→ 已转 ${p.supersededNo}` : '');
+    if (p.supersededBy) tr.className = 'row-muted';
+    const po = poOf(p);
+    tr.innerHTML = `<td>${esc(p.no)}</td>
+      <td class="doc-type"><span class="tag ${isCI ? 'ci' : 'pi'}">${isCI ? 'CI' : 'PI'}</span>${rel ? `<span class="rel">${esc(rel)}</span>` : ''}</td>
+      <td>${esc(p.date)}</td><td>${esc(p.customer)}</td>
+      <td class="td-po" title="${esc(po)}">${poCellHtml(po)}</td>
+      <td>${fmtQty(p.totalQty)}</td><td>${fmtMoney(p.totalAmount)}</td><td>${esc(p.currency)}</td>
+      <td>${p.done ? '<b style="color:#1e8e3e">已完单</b>' : '<span style="color:#999">未完单</span>'}</td>
+      <td>${esc(p.savedAt || '')}</td>
       <td>
         <button class="link-btn" data-open="${p.id}">打开</button>
         <button class="link-btn" data-dup="${p.id}">复制</button>
         <button class="link-btn" data-xlsx="${p.id}">Excel</button>
-        <button class="link-btn danger" data-delh="${p.id}">删除</button>
+        <button class="link-btn" data-plbtn="${p.id}">PL</button>
+        <button class="link-btn" data-donebtn="${p.id}">${p.done ? '撤销完单' : '完单'}</button>
+        ${p.supersededBy ? '' : `<button class="link-btn danger" data-delh="${p.id}">删除</button>`}
       </td>`;
     body.appendChild(tr);
   });
@@ -754,23 +1003,44 @@ function renderHistory() {
     cur = JSON.parse(JSON.stringify(p));
     lastIncoterm = cur.incoterm;
     fillEditor();
-    $('[data-page="invoice"]').click(); toast('已载入单据');
+    $('[data-page="invoice"]').click();
+    toast(p.supersededBy ? `已载入 PI（此单已转为 CI ${p.supersededNo || ''}）` : '已载入单据');
   }));
   body.querySelectorAll('[data-dup]').forEach(b => b.addEventListener('click', e => {
     const p = state.pis.find(x => x.id === e.target.dataset.dup);
     if (!p) return;
     const copy = JSON.parse(JSON.stringify(p));
     copy.id = 'pi_' + Date.now();
-    const t = nowParts(); copy.no = t.no; copy.date = t.date;
+    const t = nowParts(); copy.no = uniquePiNo(t.no); copy.date = t.date;
+    copy.done = false;
+    delete copy.fromPiId; delete copy.fromNo; delete copy.supersededBy; delete copy.supersededNo;
     state.pis.unshift(copy); save(); renderHistory(); toast('已复制为新单号');
   }));
   body.querySelectorAll('[data-xlsx]').forEach(b => b.addEventListener('click', e => {
     const p = state.pis.find(x => x.id === e.target.dataset.xlsx);
     if (p) exportXlsx(p);
   }));
+  body.querySelectorAll('[data-plbtn]').forEach(b => b.addEventListener('click', e => {
+    const p = state.pis.find(x => x.id === e.target.dataset.plbtn);
+    if (p) exportPl(p);
+  }));
+  body.querySelectorAll('[data-donebtn]').forEach(b => b.addEventListener('click', e => {
+    toggleDone(e.target.dataset.donebtn);
+  }));
   body.querySelectorAll('[data-delh]').forEach(b => b.addEventListener('click', e => {
     if (!confirm('确认删除该存档？')) return;
-    state.pis = state.pis.filter(x => x.id !== e.target.dataset.delh);
+    const id = e.target.dataset.delh;
+    const p = state.pis.find(x => x.id === id);
+    state.pis = state.pis.filter(x => x.id !== id);
+    /* 解除 PI / CI 的双向关联，避免留下悬空标记 */
+    if (p && p.fromPiId) {
+      const src = state.pis.find(x => x.id === p.fromPiId);
+      if (src) { delete src.supersededBy; delete src.supersededNo; }
+    }
+    if (p && p.supersededBy) {
+      const ci = state.pis.find(x => x.id === p.supersededBy);
+      if (ci) { delete ci.fromPiId; delete ci.fromNo; }
+    }
     save(); renderHistory();
   }));
 }
@@ -785,54 +1055,116 @@ function templateBrief(c) {
   return [t.incoterm, t.currency, t.taxOn ? `含税${t.taxPoint}%` : '不含税',
     (state.banks[t.bankKey] || {}).label, t.showCS ? '' : '无Color/Size'].filter(Boolean).join(' / ');
 }
+let curCustId = null;
+
+function custOf(name) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  return (state.customers || []).find(c => (c.name || '').trim() === n) || null;
+}
+
+const CUST_FIELDS = [
+  { k: 'name', label: '客户名称', ph: '如 HYPEHN Dubai' },
+  { k: 'contact', label: '联系人', ph: '如 Mr. Ahmed' },
+  { k: 'email', label: '邮箱', ph: 'sales@example.com' },
+  { k: 'phone', label: '电话', ph: '+971 50 000 0000' },
+];
+const CUST_PL_FIELDS = [
+  { k: 'country', label: 'Country of Destination', ph: '如 Dubai / United Kingdom' },
+  { k: 'hsCode', label: 'HS CODE', ph: '如 4202129000' },
+  { k: 'shipTo', label: 'SHIP TO（收货地址）', ph: '留空则用上面的地址' },
+  { k: 'plMeas', label: '常用箱规 (CM)', ph: '如 52*41*61.5' },
+  { k: 'plNw', label: '常用 N.W / 箱', ph: '如 9.6' },
+  { k: 'plGw', label: '常用 G.W / 箱', ph: '如 12.36' },
+];
+
 function renderCustomers() {
-  const body = $('#customers-body');
-  $('#customers-empty').style.display = state.customers.length ? 'none' : 'block';
-  body.innerHTML = '';
-  state.customers.forEach(c => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = ['name', 'contact', 'email', 'phone', 'address'].map(k =>
-      `<td><input data-cid="${c.id}" data-k="${k}" value="${esc(c[k] || '')}"></td>`).join('') +
-      `<td class="tpl-cell" title="${esc(templateBrief(c))}">${esc(templateBrief(c))}</td>` +
-      `<td>
-        <button class="link-btn" data-savetpl="${c.id}">存为模板</button>
-        <button class="link-btn" data-usetpl="${c.id}" ${c.template ? '' : 'disabled style="color:#bbb"'}>套用</button>
-        <button class="link-btn danger" data-delc="${c.id}">删除</button>
-      </td>`;
-    body.appendChild(tr);
-  });
-  body.querySelectorAll('input').forEach(inp => inp.addEventListener('input', e => {
-    const c = state.customers.find(x => x.id === e.target.dataset.cid);
-    if (c) { c[e.target.dataset.k] = e.target.value; save(); renderCustomerDatalist(); }
+  const list = $('#cust-list');
+  const detail = $('#cust-detail');
+  if (!list || !detail) return;
+  if (!state.customers.length) {
+    list.innerHTML = '';
+    detail.innerHTML = '<p class="hint">左侧还没有客户，点「+ 新增客户」开始。</p>';
+    return;
+  }
+  if (!state.customers.some(c => c.id === curCustId)) curCustId = state.customers[0].id;
+  list.innerHTML = state.customers.map(c => {
+    const sub = [c.country, c.contact].filter(Boolean).join(' · ');
+    return `<button class="cust-item${c.id === curCustId ? ' on' : ''}" data-pick="${c.id}">
+      <b>${esc(c.name || '（未命名）')}</b><span>${esc(sub || '—')}</span></button>`;
+  }).join('');
+  list.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', e => {
+    curCustId = e.currentTarget.dataset.pick;
+    renderCustomers();
   }));
-  body.querySelectorAll('[data-savetpl]').forEach(b => b.addEventListener('click', e => {
-    const c = state.customers.find(x => x.id === e.target.dataset.savetpl);
-    if (!c) return;
-    if (!c.name.trim()) { toast('请先填写客户名称'); return; }
+  renderCustDetail();
+}
+
+function renderCustDetail() {
+  const c = state.customers.find(x => x.id === curCustId);
+  const detail = $('#cust-detail');
+  if (!c) { detail.innerHTML = ''; return; }
+  const f = (x, type) => `<label class="field">${x.label}
+    <input data-ck="${x.k}"${type ? ` type="${type}"` : ''} value="${esc(c[x.k] || '')}" placeholder="${esc(x.ph || '')}"></label>`;
+  detail.innerHTML = `
+    <div class="cust-head"><b>${esc(c.name || '（未命名客户）')}</b></div>
+    <h3>基本信息</h3>
+    <div class="cust-grid">${CUST_FIELDS.map(x => f(x)).join('')}</div>
+    <label class="field">地址 Address<textarea data-ck="address" rows="2" placeholder="街道 / 城市 / 国家">${esc(c.address || '')}</textarea></label>
+    <h3>出货习惯 <span class="hint">做 PI 和 Packing List 时自动带出</span></h3>
+    <div class="cust-grid">${CUST_PL_FIELDS.map(x => f(x)).join('')}</div>
+    <label class="field">包装备注<textarea data-ck="plNote" rows="2" placeholder="如：每箱 20pcs，外箱打托盘，唛头按客户模板">${esc(c.plNote || '')}</textarea></label>
+    <h3>制单模板</h3>
+    <p class="hint">${esc(templateBrief(c))}</p>
+    <div class="row-inline">
+      <button class="btn ghost" data-savetpl="${c.id}">把当前单据配置存为模板</button>
+      <button class="btn ghost" data-usetpl="${c.id}"${c.template ? '' : ' disabled'}>套用到当前单据</button>
+      <button class="btn ghost" data-delc="${c.id}">删除客户</button>
+    </div>`;
+
+  detail.querySelectorAll('[data-ck]').forEach(el => el.addEventListener('input', e => {
+    c[e.target.dataset.ck] = e.target.value;
+    save(); renderCustomerDatalist();
+    if (e.target.dataset.ck === 'name') {
+      const h = detail.querySelector('.cust-head b');
+      if (h) h.textContent = c.name || '（未命名客户）';
+      const item = document.querySelector(`#cust-list [data-pick="${c.id}"] b`);
+      if (item) item.textContent = c.name || '（未命名）';
+    }
+  }));
+  detail.querySelector('[data-savetpl]').addEventListener('click', () => {
+    if (!(c.name || '').trim()) { toast('请先填写客户名称'); return; }
     c.template = {
       currency: cur.currency, showCS: cur.showCS, taxOn: cur.taxOn, taxPoint: cur.taxPoint,
       incoterm: cur.incoterm, leadtime: cur.leadtime, leadMode: cur.leadMode, leadDate: cur.leadDate,
       terms: cur.terms.slice(), bankKey: cur.bankKey,
     };
-    save(); renderCustomers(); toast(`已将当前制单配置存为「${c.name}」模板`);
-  }));
-  body.querySelectorAll('[data-usetpl]').forEach(b => b.addEventListener('click', e => {
-    const c = state.customers.find(x => x.id === e.target.dataset.usetpl);
-    if (c && c.template) {
-      cur.customer = c.name;
-      applyTemplate(c);
-      $('[data-page="invoice"]').click();
-    }
-  }));
-  body.querySelectorAll('[data-delc]').forEach(b => b.addEventListener('click', e => {
-    if (!confirm('确认删除该客户？')) return;
-    state.customers = state.customers.filter(x => x.id !== e.target.dataset.delc);
+    save(); renderCustDetail(); toast(`已把当前制单配置存为「${c.name}」的模板`);
+  });
+  detail.querySelector('[data-usetpl]').addEventListener('click', () => {
+    if (!c.template) return;
+    cur.customer = c.name;
+    applyTemplate(c);
+    $('[data-page="invoice"]').click();
+  });
+  detail.querySelector('[data-delc]').addEventListener('click', () => {
+    if (!confirm(`确认删除客户「${c.name || '未命名'}」？`)) return;
+    state.customers = state.customers.filter(x => x.id !== c.id);
+    if (curCustId === c.id) curCustId = null;
     save(); renderCustomers(); renderCustomerDatalist();
-  }));
+  });
 }
+
 $('#btn-add-customer').addEventListener('click', () => {
-  state.customers.push({ id: 'c_' + Date.now(), name: '', contact: '', email: '', phone: '', address: '' });
+  const c = {
+    id: 'c_' + Date.now(), name: '', contact: '', email: '', phone: '', address: '',
+    country: '', hsCode: '', shipTo: '', plMeas: '', plNw: '', plGw: '', plNote: '',
+  };
+  state.customers.push(c);
+  curCustId = c.id;
   save(); renderCustomers(); renderCustomerDatalist();
+  const inp = document.querySelector('#cust-detail [data-ck="name"]');
+  if (inp) inp.focus();
 });
 
 /* ---------- 版式对齐微调 ---------- */
@@ -1085,7 +1417,7 @@ function renderSettings() {
 }
 $('#s-company').addEventListener('change', e => { curEditCompanyId = e.target.value; renderSettings(); });
 $('#btn-add-company').addEventListener('click', () => {
-  const co = { id: 'co_' + Date.now(), name: 'New Company', website: '', address: '', logo: '' };
+  const co = { id: 'co_' + Date.now(), name: '新公司抬头', website: '', address: '', logo: '' };
   state.companies.push(co); curEditCompanyId = co.id; save();
   renderCompanySelect(); renderSettings(); toast('已新增抬头，请填写资料');
 });
@@ -1218,6 +1550,106 @@ $('#btn-import-json').addEventListener('change', e => {
   rd.readAsText(f);
   e.target.value = '';
 });
+/* ---------- 自动备份到指定文件夹（由本地服务写盘） ---------- */
+const BACKUP_DEFAULT_DIR = 'G:\\Jason\\data';
+function backupCfg() {
+  if (!state.settings) state.settings = {};
+  if (!state.settings.backup) state.settings.backup = { dir: BACKUP_DEFAULT_DIR, auto: true, keep: 30 };
+  const b = state.settings.backup;
+  if (!b.dir) b.dir = BACKUP_DEFAULT_DIR;
+  if (b.auto == null) b.auto = true;
+  if (!b.keep) b.keep = 30;
+  return b;
+}
+let backupTimer = null;
+let lastBackupInfo = null;
+async function backupNow(label) {
+  const cfg = backupCfg();
+  const payload = JSON.parse(JSON.stringify(state));
+  const r = await fetch(apiUrl('backup'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: payload, dir: cfg.dir, keep: cfg.keep, label: label || '' }),
+  }).then(x => x.json());
+  if (!r || !r.ok) throw new Error((r && r.error) || '备份失败');
+  lastBackupInfo = r;
+  return r;
+}
+function autoBackup() {
+  const cfg = backupCfg();
+  if (!cfg.auto || !serverUp) return;
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => { backupNow().catch(() => {}); }, 6000);
+}
+async function loadBackupList() {
+  const cfg = backupCfg();
+  const box = $('#backup-list');
+  if (!box) return;
+  box.innerHTML = '<p class="hint">读取中…</p>';
+  try {
+    const r = await fetch(`${apiUrl('backups')}?dir=${encodeURIComponent(cfg.dir)}`).then(x => x.json());
+    if (!r.ok) throw new Error(r.error || '读取失败');
+    if (!r.files.length) { box.innerHTML = '<p class="hint">该文件夹里还没有备份。</p>'; return; }
+    box.innerHTML = `<div class="table-scroll"><table class="edit-table"><thead><tr>
+      <th>备份时间</th><th>文件</th><th>大小</th><th>操作</th></tr></thead><tbody>${
+      r.files.map(f => `<tr><td>${esc(f.time)}</td><td>${esc(f.name)}</td>
+        <td>${Math.round(f.size / 1024)} KB</td>
+        <td><button class="link-btn" data-restore="${esc(f.name)}">恢复</button></td></tr>`).join('')}</tbody></table></div>`;
+    box.querySelectorAll('[data-restore]').forEach(b =>
+      b.addEventListener('click', () => restoreBackup(b.dataset.restore)));
+  } catch (e) {
+    box.innerHTML = `<p class="hint">读取失败：${esc(e.message)}（自动备份需要本地服务，双击 start.bat 启动后再试）</p>`;
+  }
+}
+async function restoreBackup(name) {
+  if (!confirm(`用备份「${name}」覆盖当前数据？\n覆盖前会先给当前数据存一份备份，可再恢复回来。`)) return;
+  try {
+    await backupNow('before-restore').catch(() => {});
+    const r = await fetch(apiUrl('restore'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, dir: backupCfg().dir }),
+    }).then(x => x.json());
+    if (!r.ok) throw new Error(r.error || '恢复失败');
+    state = normalize(r.data);
+    state.__savedAt = Date.now();
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    cur = newPI(); lastIncoterm = cur.incoterm;
+    fillEditor(); renderSettings(); renderCustomerDatalist(); renderHistory(); renderCalendar();
+    toast('已从备份恢复：' + name);
+  } catch (e) { toast('恢复失败：' + e.message); }
+}
+function bindBackupUI() {
+  const cfg = backupCfg();
+  if ($('#backup-dir')) $('#backup-dir').value = cfg.dir;
+  if ($('#backup-auto')) $('#backup-auto').checked = cfg.auto !== false;
+  const btnDir = $('#btn-backup-save-dir');
+  if (btnDir) btnDir.addEventListener('click', () => {
+    cfg.dir = ($('#backup-dir').value || '').trim() || BACKUP_DEFAULT_DIR;
+    save(); toast('备份目录已设为：' + cfg.dir);
+    loadBackupList();
+  });
+  if ($('#backup-auto')) $('#backup-auto').addEventListener('change', e => {
+    cfg.auto = e.target.checked; save();
+    toast(cfg.auto ? '已开启自动备份（每次保存后 6 秒写一份）' : '已关闭自动备份');
+  });
+  if ($('#btn-backup-now')) $('#btn-backup-now').addEventListener('click', async () => {
+    try {
+      const r = await backupNow('manual');
+      toast(`已备份：${r.file}（保留最近 ${r.kept} 份）`);
+      loadBackupList();
+    } catch (e) { toast('备份失败：' + e.message + '（需通过 start.bat 启动）'); }
+  });
+  if ($('#btn-backup-refresh')) $('#btn-backup-refresh').addEventListener('click', loadBackupList);
+  if ($('#btn-backup-open')) $('#btn-backup-open').addEventListener('click', async () => {
+    try {
+      await fetch(apiUrl('reveal'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: cfg.dir }),
+      });
+    } catch (e) { toast('打开文件夹失败：' + e.message); }
+  });
+  loadBackupList();
+}
+
 $('#btn-wipe').addEventListener('click', () => {
   if (!confirm('确认清空全部数据（客户、历史、设置）？此操作不可恢复！')) return;
   if (!confirm('再次确认：真的要清空吗？建议先导出 JSON 备份。')) return;
@@ -1292,7 +1724,8 @@ async function saveToDir(blob, filename) {
 
 /* ---------- 统计看板 ---------- */
 function renderStats() {
-  const pis = state.pis || [];
+  /* 已转 CI 的 PI 不计入统计，避免一张订单算两次 */
+  const pis = (state.pis || []).filter(p => !p.supersededBy);
   const byCur = {};
   const byCust = {};
   const byMonth = {};
@@ -1365,9 +1798,10 @@ function dueDateOf(p) {
   return { date: isoOf(new Date(base.getTime() + n * 86400000)), est: true };
 }
 function calSource() {
-  const list = (state.pis || []).slice();
-  const isCurSaved = list.some(p => p.id === cur.id);
-  if (!isCurSaved && (cur.customer || '').trim()) list.push(cur);
+  /* 已转 CI 的 PI 不再单独出现，日历与壁纸只按 CI 算一次 */
+  const list = (state.pis || []).filter(p => !p.supersededBy);
+  const isCurSaved = list.some(p => p.id === cur.id) || (state.pis || []).some(p => p.id === cur.id && p.supersededBy);
+  if (!isCurSaved && (cur.customer || '').trim() && !cur.supersededBy) list.push(cur);
   return list;
 }
 /* 单据的 PO 号（多行去重后合并显示） */
@@ -1385,6 +1819,7 @@ function calEvents() {
       id: p.id, no: p.no || '', customer: (p.customer || '未命名').trim(),
       po: poOf(p),
       date: d.date, est: d.est, amount: p.totalAmount, currency: p.currency || '',
+      done: !!p.done,
     });
   });
   return out;
@@ -1409,6 +1844,226 @@ function openPiById(id) {
   $('[data-page="invoice"]').click();
   toast('已载入单据');
 }
+/* 完单状态切换：日历里已完单显示绿色 */
+function toggleDone(id) {
+  const p = state.pis.find(x => x.id === id);
+  const target = p || (cur.id === id ? cur : null);
+  if (!target) return;
+  target.done = !target.done;
+  if (p) { save(); renderHistory(); }
+  if (cur.id === id) {
+    cur.done = target.done;
+    if ($('#f-done')) $('#f-done').checked = cur.done;
+  }
+  renderCalendar();
+  if ($('#wp-auto') && $('#wp-auto').checked) buildWallpaper(true, true).catch(() => {});
+  toast(target.done ? '已标记完单：日历和壁纸里会变成绿色' : '已撤销完单');
+}
+/* ---------- 备忘录 ---------- */
+function memos() {
+  if (!Array.isArray(state.memos)) state.memos = [];
+  return state.memos;
+}
+function memoById(id) { return memos().find(m => m.id === id); }
+
+/* 备忘变动后，若开着「自动刷新壁纸」，稍后静默重画一次（防抖） */
+let wpMemoTimer = null;
+function wpRefreshSoon() {
+  if (window.__PI_NO_MIRROR) return;          // 测试/隔离模式不做真实副作用
+  if (!$('#wp-auto') || !$('#wp-auto').checked) return;
+  if (!serverUp) return;
+  clearTimeout(wpMemoTimer);
+  wpMemoTimer = setTimeout(() => { buildWallpaper(true, true).catch(() => {}); }, 900);
+}
+
+function memoDueTag(due) {
+  if (!due) return { cls: 'off', label: '无日期' };
+  const diff = daysFromToday(due);
+  if (diff < 0) return { cls: 'over', label: `逾期 ${-diff} 天` };
+  if (diff === 0) return { cls: 'today', label: '今天到期' };
+  if (diff === 1) return { cls: 'soon', label: '明天到期' };
+  return { cls: '', label: `${diff} 天后 · ${due.slice(5).replace('-', '.')}` };
+}
+function memoCreated(m) {
+  const d = new Date(Number(m.createdAt) || Date.now());
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
+}
+
+function renderMemos() {
+  const box = $('#memo-list');
+  if (!box) return;
+  const f = $('#memo-filter').value || 'open';
+  const q = ($('#memo-search').value || '').trim().toLowerCase();
+  const all = memos();
+  const openN = all.filter(m => !m.done).length;
+  $('#memo-count').textContent = `待办 ${openN} 条 · 已完成 ${all.length - openN} 条`;
+
+  let items = all.filter(m => f === 'all' ? true : (f === 'done' ? m.done : !m.done));
+  if (q) items = items.filter(m => m.text.toLowerCase().includes(q));
+  items.sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    if (a.due && b.due && a.due !== b.due) return a.due < b.due ? -1 : 1;
+    if (!a.due !== !b.due) return a.due ? -1 : 1;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+
+  if (!items.length) {
+    box.innerHTML = `<p class="hint memo-empty">${q ? '没有匹配的备忘。'
+      : (f === 'done' ? '还没有已完成的备忘。' : '暂无待办，上面输入一条试试。')}</p>`;
+    return;
+  }
+  box.innerHTML = items.map(m => {
+    const t = memoDueTag(m.due);
+    return `<div class="memo-item${m.done ? ' done' : ''}" data-id="${esc(m.id)}">
+      <input type="checkbox" class="memo-check" data-memotoggle="${esc(m.id)}"${m.done ? ' checked' : ''} title="标记完成">
+      <div class="memo-main">
+        <div class="memo-text" data-memotext="${esc(m.id)}" title="双击可修改内容">${esc(m.text)}</div>
+        <div class="memo-meta">
+          <button class="memo-due ${t.cls}" data-memodue="${esc(m.id)}" title="点击设置提醒日期">${esc(t.label)}</button>
+          <span class="memo-created">建于 ${memoCreated(m)}${m.done && m.doneAt ? ' · 完成于 ' + memoCreated({ createdAt: m.doneAt }) : ''}</span>
+        </div>
+      </div>
+      <div class="memo-ops">
+        <button class="mini" data-memoedit="${esc(m.id)}" title="编辑内容">改</button>
+        <button class="mini" data-memodel="${esc(m.id)}" title="删除">×</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function addMemo() {
+  const inp = $('#memo-text');
+  const text = inp.value.trim();
+  if (!text) { inp.focus(); return; }
+  memos().push({
+    id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    text,
+    due: $('#memo-due').value || '',
+    done: false,
+    createdAt: Date.now(),
+    doneAt: 0,
+  });
+  inp.value = '';
+  $('#memo-due').value = '';
+  save();
+  renderMemos();
+  renderCalendar();
+  wpRefreshSoon();
+  inp.focus();
+}
+
+function startMemoEdit(id) {
+  const m = memoById(id);
+  if (!m) return;
+  const el = document.querySelector(`[data-memotext="${id}"]`);
+  if (!el || el.querySelector('input')) return;
+  const old = m.text;
+  el.innerHTML = `<input class="memo-edit" value="${esc(old)}">`;
+  const inp = el.querySelector('input');
+  inp.focus();
+  inp.select();
+  let closed = false;
+  const commit = (keep) => {
+    if (closed) return;
+    closed = true;
+    const v = keep ? inp.value.trim() : old;
+    if (v && v !== old) { m.text = v; save(); toast('备忘已更新'); wpRefreshSoon(); }
+    renderMemos();
+    renderCalendar();
+  };
+  inp.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); commit(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); commit(false); }
+  });
+  inp.addEventListener('blur', () => commit(true));
+}
+
+function editMemoDue(id) {
+  const m = memoById(id);
+  if (!m) return;
+  const v = prompt('提醒日期（格式 2026-11-20，留空表示不设日期）', m.due || '');
+  if (v === null) return;
+  const s = v.trim();
+  if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) { toast('日期格式应为 YYYY-MM-DD'); return; }
+  m.due = s;
+  save();
+  renderMemos();
+  renderCalendar();
+  wpRefreshSoon();
+}
+
+function removeMemo(id) {
+  const m = memoById(id);
+  if (!m) return;
+  if (!confirm(`删除这条备忘？\n\n${m.text}`)) return;
+  state.memos = memos().filter(x => x.id !== id);
+  save();
+  renderMemos();
+  renderCalendar();
+  wpRefreshSoon();
+  toast('已删除');
+}
+
+/* 从日历格子跳回备忘录并定位 */
+function gotoMemo(id) {
+  const tab = $('[data-page="memo"]');
+  if (tab) tab.click();
+  const m = memoById(id);
+  if ($('#memo-search')) $('#memo-search').value = '';
+  if ($('#memo-filter')) $('#memo-filter').value = (m && m.done) ? 'all' : 'open';
+  renderMemos();
+  const el = document.querySelector(`.memo-item[data-id="${id}"]`);
+  if (el) {
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1600);
+  }
+}
+
+function bindMemos() {
+  if (!$('#memo-add')) return;
+  $('#memo-add').addEventListener('click', addMemo);
+  $('#memo-text').addEventListener('keydown', e => { if (e.key === 'Enter') addMemo(); });
+  $('#memo-filter').addEventListener('change', renderMemos);
+  $('#memo-search').addEventListener('input', renderMemos);
+  $('#memo-clear-done').addEventListener('click', () => {
+    const n = memos().filter(m => m.done).length;
+    if (!n) { toast('没有已完成的备忘'); return; }
+    if (!confirm(`确定删除 ${n} 条已完成的备忘？`)) return;
+    state.memos = memos().filter(m => !m.done);
+    save();
+    renderMemos();
+    renderCalendar();
+    wpRefreshSoon();
+    toast(`已清理 ${n} 条`);
+  });
+  const box = $('#memo-list');
+  box.addEventListener('click', e => {
+    const ed = e.target.closest('[data-memoedit]');
+    if (ed) { startMemoEdit(ed.dataset.memoedit); return; }
+    const del = e.target.closest('[data-memodel]');
+    if (del) { removeMemo(del.dataset.memodel); return; }
+    const due = e.target.closest('[data-memodue]');
+    if (due) { editMemoDue(due.dataset.memodue); }
+  });
+  box.addEventListener('dblclick', e => {
+    const t = e.target.closest('[data-memotext]');
+    if (t) startMemoEdit(t.dataset.memotext);
+  });
+  box.addEventListener('change', e => {
+    const cb = e.target.closest('[data-memotoggle]');
+    if (!cb) return;
+    const m = memoById(cb.dataset.memotoggle);
+    if (!m) return;
+    m.done = cb.checked;
+    m.doneAt = m.done ? Date.now() : 0;
+    save();
+    renderMemos();
+    renderCalendar();
+    wpRefreshSoon();
+  });
+}
+
 function renderCalendar() {
   const all = calEvents();
   const sel = $('#cal-filter');
@@ -1425,6 +2080,10 @@ function renderCalendar() {
   evs.forEach(e => { (byDay[e.date] = byDay[e.date] || []).push(e); });
   Object.values(byDay).forEach(a => a.sort((x, y) => (x.est ? 1 : 0) - (y.est ? 1 : 0)));
 
+  /* 备忘：带日期且未完成的，也挂进日历格子 */
+  const memoDay = {};
+  memos().filter(m => m.due && !m.done).forEach(m => { (memoDay[m.due] = memoDay[m.due] || []).push(m); });
+
   const first = new Date(calYear, calMonth, 1);
   const startOff = (first.getDay() + 6) % 7;           // 周一为一周起点
   const start = new Date(calYear, calMonth, 1 - startOff);
@@ -1438,17 +2097,25 @@ function renderCalendar() {
     items.slice(0, 3).forEach(e => {
       const lv = calLevel(daysFromToday(e.date));
       const sub = e.po ? `${e.po} · ${e.no}` : e.no;
-      inner += `<button class="cal-ev ${lv}${e.est ? ' est' : ''}" data-calopen="${esc(e.id)}"
-        title="${esc(e.customer)} · ${esc(sub)}${e.est ? '（按天数推算）' : ''}">
+      inner += `<button class="cal-ev ${lv}${e.est ? ' est' : ''}${e.done ? ' done' : ''}" data-calopen="${esc(e.id)}"
+        title="${esc(e.customer)} · ${esc(sub)}${e.est ? '（按天数推算）' : ''}${e.done ? ' · 已完单' : ''}">
         <b>${esc(e.customer)}</b><span>${esc(sub)}</span></button>`;
     });
     if (items.length > 3) inner += `<div class="cal-more">+${items.length - 3} 条</div>`;
+    const mems = memoDay[iso] || [];
+    mems.slice(0, 2).forEach(m => {
+      inner += `<button class="cal-ev memo" data-gomemo="${esc(m.id)}" title="备忘：${esc(m.text)}">
+        <b>备忘</b><span>${esc(m.text)}</span></button>`;
+    });
+    if (mems.length > 2) inner += `<div class="cal-more">+${mems.length - 2} 条备忘</div>`;
     html += `<div class="cal-cell${d.getMonth() === calMonth ? '' : ' out'}${iso === todayIso ? ' today' : ''}">${inner}</div>`;
   }
   const grid = $('#cal-grid');
   grid.innerHTML = html;
   grid.querySelectorAll('[data-calopen]').forEach(b =>
     b.addEventListener('click', () => openPiById(b.dataset.calopen)));
+  grid.querySelectorAll('[data-gomemo]').forEach(b =>
+    b.addEventListener('click', () => gotoMemo(b.dataset.gomemo)));
 
   const mkey = `${calYear}-${pad(calMonth + 1)}`;
   const monthEvs = evs.filter(e => String(e.date).slice(0, 7) === mkey)
@@ -1458,15 +2125,19 @@ function renderCalendar() {
         <th>交货日</th><th>客户</th><th>PO 号</th><th>单号</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>${
         monthEvs.map(e => {
           const diff = daysFromToday(e.date);
-          const st = diff < 0 ? `已过 ${-diff} 天` : (diff === 0 ? '今天' : `还有 ${diff} 天`);
+          const st = e.done ? '<b style="color:#1e8e3e">已完单</b>'
+            : (diff < 0 ? `已过 ${-diff} 天` : (diff === 0 ? '今天' : `还有 ${diff} 天`));
           return `<tr><td>${esc(e.date)}</td><td>${esc(e.customer)}</td><td>${esc(e.po) || '—'}</td><td>${esc(e.no)}</td>
             <td>${e.amount != null ? fmtMoney(e.amount) + ' ' + esc(e.currency) : '-'}</td>
             <td>${st}${e.est ? ' · 推算' : ''}</td>
-            <td><button class="link-btn" data-calopen2="${esc(e.id)}">打开</button></td></tr>`;
+            <td><button class="link-btn" data-calopen2="${esc(e.id)}">打开</button>
+              <button class="link-btn" data-caldone="${esc(e.id)}">${e.done ? '撤销完单' : '标记完单'}</button></td></tr>`;
         }).join('')}</tbody></table></div>`
     : '<p class="hint">本月没有交货安排。</p>';
   $('#cal-list').querySelectorAll('[data-calopen2]').forEach(b =>
     b.addEventListener('click', () => openPiById(b.dataset.calopen2)));
+  $('#cal-list').querySelectorAll('[data-caldone]').forEach(b =>
+    b.addEventListener('click', () => toggleDone(b.dataset.caldone)));
 
   // 翻月/筛选后同步壁纸预览（仅当预览已打开）
   const pw = $('#wp-preview-wrap');
@@ -1499,17 +2170,27 @@ $('#btn-undo').addEventListener('click', undoSave);
 $('#btn-undo-h').addEventListener('click', undoSave);
 syncUndoBtn();
 
+/* 历史页：是否显示已转 CI 的 PI */
+if ($('#hist-show-superseded')) {
+  $('#hist-show-superseded').checked = !!(state.settings && state.settings.histShowSup);
+  $('#hist-show-superseded').addEventListener('change', e => {
+    state.settings = state.settings || {};
+    state.settings.histShowSup = e.target.checked;
+    save(); renderHistory();
+  });
+}
+
 /* ============ 桌面壁纸 ============ */
 const WP_COLORS = {
   light: {
     bg: '#f7f6f1', cell: '#ffffff', cellAlt: '#f6f4ed', line: '#d7d3c6', text: '#16181d', sub: '#6b7280',
     meta: '#4d5563', accent: '#1a56db', head: '#8b8778',
-    past: '#ececea', urgent: '#ffd6cf', soon: '#ffe9bd', later: '#d3eed8',
+    past: '#ececea', urgent: '#ffd6cf', soon: '#ffe9bd', later: '#d3eed8', done: '#c8ecc9',
   },
   dark: {
     bg: '#0e1015', cell: '#191d25', cellAlt: '#15181f', line: '#333a47', text: '#f4f6f8', sub: '#aab2c0',
     meta: '#c9d1dd', accent: '#6fa0ff', head: '#8b93a1',
-    past: '#31363f', urgent: '#7d3a30', soon: '#7a5c24', later: '#2d6242',
+    past: '#31363f', urgent: '#7d3a30', soon: '#7a5c24', later: '#2d6242', done: '#245c33',
   },
 };
 function wpRound(g, x, y, w, h, r) {
@@ -1555,11 +2236,14 @@ function drawWallpaperCanvas(opt) {
   g.font = font(14, '600'); g.fillStyle = C.sub;
   g.fillText('交货日历 · DELIVERY CALENDAR', padX + gutter + 3, padY + 70 * S);
   const monthEvs = evs.filter(e => String(e.date).slice(0, 7) === `${year}-${pad(month + 1)}`);
+  const doneCntH = monthEvs.filter(e => e.done).length;
   g.textAlign = 'right';
   g.font = font(17, 'bold'); g.fillStyle = C.text;
   g.fillText(`${today.getFullYear()}.${pad(today.getMonth() + 1)}.${pad(today.getDate())}`, W - padX, padY + 26 * S);
   g.font = font(13); g.fillStyle = C.sub;
-  g.fillText(`本月待交 ${monthEvs.length} 单`, W - padX, padY + 56 * S);
+  const openMemoHd = memos().filter(m => !m.done).length;
+  g.fillText(`本月待交 ${monthEvs.length} 单 · 已完 ${doneCntH} 单` + (openMemoHd ? ` · 待办 ${openMemoHd} 条` : ''),
+    W - padX, padY + 56 * S);
   g.textAlign = 'left';
 
   /* 网格几何 */
@@ -1621,17 +2305,24 @@ function drawWallpaperCanvas(opt) {
         const ey = top + i * (evH + evGap);
         const ew = w - Math.round(14 * S);
         wpRound(g, ex, ey, ew, evH, 6 * S);
-        g.fillStyle = C[calLevel(daysFromToday(e.date))] || C.cell;
+        g.fillStyle = e.done ? C.done : (C[calLevel(daysFromToday(e.date))] || C.cell);
         g.fill();
         if (e.est) {
           g.setLineDash([4 * S, 3 * S]);
           g.lineWidth = 1.2 * S; g.strokeStyle = C.line; g.stroke();
           g.setLineDash([]);
         }
-        g.font = font(12.8, 'bold'); g.fillStyle = C.text;
-        g.fillText(wpFit(g, e.customer, ew - Math.round(14 * S)), ex + Math.round(7 * S), ey + evH * 0.32);
-        g.font = font(10.2, '600'); g.fillStyle = C.meta;
-        g.fillText(wpFit(g, e.po ? `${e.po} · ${e.no}` : e.no, ew - Math.round(14 * S)), ex + Math.round(7 * S), ey + evH * 0.74);
+        /* 第一行客户名，第二行 PO 号（完整显示，不再截断成 2629327 · 2026102…） */
+        g.font = font(12.4, 'bold'); g.fillStyle = C.text;
+        g.fillText(wpFit(g, e.customer, ew - Math.round(16 * S)), ex + Math.round(6 * S), ey + evH * 0.33);
+        const line2 = e.po || e.no;
+        g.font = font(9.6, '600'); g.fillStyle = C.meta;
+        g.fillText(wpFit(g, line2, ew - Math.round(18 * S)), ex + Math.round(6 * S), ey + evH * 0.74);
+        if (e.done) {
+          g.font = font(10, 'bold'); g.fillStyle = '#1e8e3e'; g.textAlign = 'right';
+          g.fillText('✓', ex + ew - Math.round(5 * S), ey + evH * 0.34);
+          g.textAlign = 'left';
+        }
       }
       if (items.length > n) {
         g.font = font(11, '600'); g.fillStyle = C.sub;
@@ -1640,53 +2331,174 @@ function drawWallpaperCanvas(opt) {
     }
   }
 
-  /* 右侧：接下来 30 天 */
+  /* 右侧：跟单看板（逾期 / 本周待交 / 接下来） */
   const sx = W - padX - sideW, sy = gridTop;
   const sh = gridBottom - sy;
   wpRound(g, sx, sy, sideW, sh, 12 * S);
   g.fillStyle = C.cell; g.fill();
   g.lineWidth = 1.2 * S; g.strokeStyle = C.line; g.stroke();
 
+  const openEvs = evs.filter(e => !e.done);
+  const byDate = (a, b) => (a.date < b.date ? -1 : 1);
+  /* 本周 = 本周一 00:00 到本周日 23:59（周一为一周起点） */
+  const t0 = new Date(new Date().toDateString());
+  const weekStart = t0.getTime() - ((t0.getDay() + 6) % 7) * 86400000;
+  const weekEnd = weekStart + 7 * 86400000 - 1;
+  const tsOf = e => { const d = parsePiDate(e.date); return d ? d.getTime() : 0; };
+  const overdue = openEvs.filter(e => daysFromToday(e.date) < 0).sort(byDate);
+  const weekEvs = openEvs.filter(e => tsOf(e) >= t0.getTime() && tsOf(e) <= weekEnd).sort(byDate);
+  const laterEvs = openEvs.filter(e => tsOf(e) > weekEnd).sort(byDate).slice(0, 10);
+  const doneCnt = monthEvs.filter(e => e.done).length;
+
   g.font = font(17, 'bold'); g.fillStyle = C.text;
-  g.fillText('接下来 30 天', sx + Math.round(22 * S), sy + Math.round(32 * S));
+  g.fillText('跟单看板', sx + Math.round(22 * S), sy + Math.round(30 * S));
   g.font = font(11); g.fillStyle = C.sub;
-  g.fillText('按交货日排序', sx + Math.round(22 * S), sy + Math.round(54 * S));
+  g.fillText(`本月 ${monthEvs.length} 单 · 已完 ${doneCnt} 单`, sx + Math.round(22 * S), sy + Math.round(50 * S));
 
-  const nowT = today.getTime();
-  const up = evs.filter(e => {
-    const t = parsePiDate(e.date);
-    return t && t.getTime() >= nowT - 86400000 && t.getTime() <= nowT + 30 * 86400000;
-  }).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 9);
-
-  const listTop = sy + Math.round(76 * S);
-  const rowH = Math.min(Math.round(54 * S), Math.floor((sh - 90 * S) / Math.max(up.length, 1)));
-  let ly = listTop + Math.round(18 * S);
-  if (!up.length) {
-    g.font = font(13); g.fillStyle = C.sub;
-    g.fillText('近 30 天暂无交货安排', sx + Math.round(22 * S), ly);
+  /* 两个统计块：逾期 / 本周待交 */
+  const capY = sy + Math.round(68 * S), capH = Math.round(48 * S);
+  const capW = (sideW - Math.round(44 * S) - Math.round(10 * S)) / 2;
+  function capCard(x, label, n, bg) {
+    wpRound(g, x, capY, capW, capH, 8 * S);
+    g.fillStyle = bg; g.fill();
+    g.textAlign = 'left';
+    g.font = font(10.5, '600'); g.fillStyle = C.meta;
+    g.fillText(label, x + Math.round(12 * S), capY + capH * 0.30);
+    g.font = font(20, 'bold'); g.fillStyle = C.text;
+    g.fillText(String(n), x + Math.round(12 * S), capY + capH * 0.72);
+    g.textAlign = 'left';
   }
-  up.forEach(e => {
-    const d = parsePiDate(e.date) || today;
-    const diff = daysFromToday(e.date);
-    const lv = calLevel(diff);
-    g.textAlign = 'left';
-    g.font = font(13, 'bold'); g.fillStyle = C.text;
-    g.fillText(`${pad(d.getMonth() + 1)}.${pad(d.getDate())}`, sx + Math.round(22 * S), ly);
-    g.font = font(13.5, 'bold');
-    g.fillText(wpFit(g, e.customer, sideW - Math.round(150 * S)), sx + Math.round(82 * S), ly - Math.round(2 * S));
-    g.font = font(10); g.fillStyle = C.sub;
-    g.fillText(wpFit(g, e.po ? `${e.po} · ${e.no}` : e.no, sideW - Math.round(150 * S)), sx + Math.round(82 * S), ly + Math.round(17 * S));
-    const txt = diff < 0 ? `过 ${-diff} 天` : (diff === 0 ? '今天' : `${diff} 天`);
-    g.textAlign = 'right';
-    g.font = font(11, 'bold'); g.fillStyle = C.sub;
-    g.fillText(txt + (e.est ? ' ≈' : ''), sx + sideW - Math.round(22 * S), ly + Math.round(4 * S));
-    g.textAlign = 'left';
-    // 左侧色条
-    g.fillStyle = C[lv] || C.line;
-    wpRound(g, sx + Math.round(12 * S), ly - Math.round(9 * S), Math.round(4 * S), Math.round(22 * S), 2 * S);
-    g.fill();
-    ly += rowH;
+  capCard(sx + Math.round(22 * S), '逾期未完成', overdue.length, C.urgent);
+  capCard(sx + Math.round(22 * S) + capW + Math.round(10 * S), '本周待交', weekEvs.length, C.soon);
+
+  const listTop = capY + capH + Math.round(14 * S);
+  const rowH = Math.round(44 * S);
+  const panelBottom = sy + sh;
+  const hardLimit = panelBottom - Math.round(14 * S);
+
+  /* 备忘：未完成的排一块固定区域在面板底部，保证不被单据挤掉 */
+  const openMemos = memos().filter(m => !m.done).sort((a, b) => {
+    const ad = a.due ? daysFromToday(a.due) : 99999;
+    const bd = b.due ? daysFromToday(b.due) : 99999;
+    if (ad !== bd) return ad - bd;
+    return (a.createdAt || 0) - (b.createdAt || 0);
   });
+  const memoRowH = Math.round(25 * S);
+  const memoHeadH = Math.round(30 * S);
+  const memoMaxRows = Math.max(0, Math.min(openMemos.length, 6,
+    Math.floor((sh * 0.42 - memoHeadH - Math.round(10 * S)) / memoRowH)));
+  const memoBlockH = (openMemos.length && memoMaxRows)
+    ? memoHeadH + memoMaxRows * memoRowH + Math.round(8 * S) : 0;
+  const limitY = hardLimit - (memoBlockH ? memoBlockH + Math.round(10 * S) : 0);
+  const groups = [
+    { title: '逾期', items: overdue, color: C.urgent },
+    { title: '本周待交', items: weekEvs, color: C.soon },
+    { title: '接下来', items: laterEvs, color: C.later },
+  ];
+  let ly = listTop;
+  groups.forEach(gr => {
+    if (ly > limitY - rowH) return;
+    g.font = font(11.5, 'bold'); g.fillStyle = C.sub;
+    g.fillText(`${gr.title} ${gr.items.length} 单`, sx + Math.round(22 * S), ly);
+    ly += Math.round(20 * S);
+    if (!gr.items.length) {
+      g.font = font(10.5); g.fillStyle = C.sub;
+      g.fillText('无', sx + Math.round(34 * S), ly + Math.round(2 * S));
+      ly += Math.round(34 * S);
+      return;
+    }
+    gr.items.forEach(e => {
+      if (ly > limitY) return;
+      const d = parsePiDate(e.date) || today;
+      const diff = daysFromToday(e.date);
+      g.fillStyle = gr.color;
+      wpRound(g, sx + Math.round(12 * S), ly - Math.round(9 * S), Math.round(4 * S), Math.round(22 * S), 2 * S);
+      g.fill();
+      g.textAlign = 'left';
+      g.font = font(10.5, 'bold'); g.fillStyle = C.text;
+      g.fillText(`${pad(d.getMonth() + 1)}.${pad(d.getDate())}`, sx + Math.round(22 * S), ly);
+      g.font = font(12.2, 'bold');
+      g.fillText(wpFit(g, e.customer, sideW - Math.round(168 * S)), sx + Math.round(76 * S), ly - Math.round(3 * S));
+      g.font = font(9.4); g.fillStyle = C.meta;
+      g.fillText(wpFit(g, e.po || e.no, sideW - Math.round(168 * S)), sx + Math.round(76 * S), ly + Math.round(11 * S));
+      const txt = diff < 0 ? `逾期${-diff}天` : (diff === 0 ? '今天' : `${diff}天`);
+      g.textAlign = 'right';
+      g.font = font(10, 'bold'); g.fillStyle = diff < 0 ? '#c0392b' : C.sub;
+      g.fillText(txt, sx + sideW - Math.round(18 * S), ly - Math.round(3 * S));
+      g.textAlign = 'left';
+      ly += rowH;
+    });
+    ly += Math.round(8 * S);
+  });
+  /* 已完单（灰色带勾）——顺便把下半部分的空白填上 */
+  const doneEvs = evs.filter(e => e.done).sort(byDate);
+  if (doneEvs.length && ly < limitY - rowH) {
+    g.font = font(11.5, 'bold'); g.fillStyle = C.sub;
+    g.fillText(`已完单 ${doneEvs.length} 单`, sx + Math.round(22 * S), ly);
+    ly += Math.round(20 * S);
+    doneEvs.forEach(e => {
+      if (ly > limitY) return;
+      const d = parsePiDate(e.date) || today;
+      g.textAlign = 'left';
+      g.font = font(10.5, 'bold'); g.fillStyle = C.sub;
+      g.fillText(`${pad(d.getMonth() + 1)}.${pad(d.getDate())}`, sx + Math.round(22 * S), ly);
+      g.font = font(11.5);
+      g.fillStyle = C.meta;
+      g.fillText(wpFit(g, e.customer, sideW - Math.round(150 * S)), sx + Math.round(76 * S), ly);
+      g.textAlign = 'right';
+      g.font = font(11, 'bold'); g.fillStyle = '#1e8e3e';
+      g.fillText('✓', sx + sideW - Math.round(20 * S), ly);
+      g.textAlign = 'left';
+      ly += Math.round(34 * S);
+    });
+  }
+  if (!openEvs.length) {
+    g.font = font(12); g.fillStyle = C.sub;
+    g.fillText('全部已完单，没有待交安排', sx + Math.round(22 * S), listTop + Math.round(10 * S));
+  }
+
+  /* 备忘区（面板底部固定块） */
+  if (memoBlockH) {
+    const my0 = panelBottom - memoBlockH;
+    g.beginPath();
+    g.moveTo(sx + Math.round(16 * S), my0);
+    g.lineTo(sx + sideW - Math.round(16 * S), my0);
+    g.lineWidth = 1 * S; g.strokeStyle = C.line; g.stroke();
+
+    g.textAlign = 'left';
+    g.font = font(11.5, 'bold'); g.fillStyle = C.sub;
+    g.fillText(`待办备忘 ${openMemos.length} 条`, sx + Math.round(22 * S), my0 + Math.round(16 * S));
+
+    let my = my0 + memoHeadH;
+    openMemos.slice(0, memoMaxRows).forEach(m => {
+      const diff = m.due ? daysFromToday(m.due) : null;
+      const late = diff != null && diff < 0;
+      g.fillStyle = late ? '#c0392b' : C.accent;
+      wpRound(g, sx + Math.round(12 * S), my - Math.round(7 * S), Math.round(4 * S), Math.round(15 * S), 2 * S);
+      g.fill();
+
+      g.textAlign = 'left';
+      g.font = font(10.2, 'bold'); g.fillStyle = C.sub;
+      g.fillText(m.due ? m.due.slice(5).replace('-', '.') : '··', sx + Math.round(22 * S), my);
+
+      g.font = font(11.2, '600'); g.fillStyle = C.text;
+      g.fillText(wpFit(g, m.text, sideW - Math.round(152 * S)), sx + Math.round(68 * S), my);
+
+      if (diff != null) {
+        g.textAlign = 'right';
+        g.font = font(9.6, 'bold'); g.fillStyle = late ? '#c0392b' : C.sub;
+        g.fillText(late ? `逾期${-diff}天` : (diff === 0 ? '今天' : `${diff}天`),
+          sx + sideW - Math.round(16 * S), my);
+        g.textAlign = 'left';
+      }
+      my += memoRowH;
+    });
+    if (openMemos.length > memoMaxRows) {
+      g.font = font(9.6, '600'); g.fillStyle = C.sub;
+      g.fillText(`+${openMemos.length - memoMaxRows} 条（打开软件查看）`,
+        sx + Math.round(22 * S), my + Math.round(2 * S));
+    }
+  }
 
   /* 底部 */
   g.font = font(11); g.fillStyle = C.sub;
@@ -1723,13 +2535,13 @@ function wpSaveOpt() {
   const opt = {
     theme: $('#wp-theme').value, avoid: $('#wp-avoid').checked, auto: $('#wp-auto').checked,
   };
-  try { localStorage.setItem('picisystem_demo_wp', JSON.stringify(opt)); } catch (e) {}
+  try { localStorage.setItem('pi.wp.opt', JSON.stringify(opt)); } catch (e) {}
   // 同时写进数据快照：计划任务用无头浏览器重画壁纸时，靠它拿到你的风格设置
   state.settings.wp = opt; save();
 }
 function wpLoadOpt() {
   let o = {};
-  try { o = JSON.parse(localStorage.getItem('picisystem_demo_wp') || '{}'); } catch (e) { o = {}; }
+  try { o = JSON.parse(localStorage.getItem('pi.wp.opt') || '{}'); } catch (e) { o = {}; }
   const s = state.settings.wp || {};          // 数据快照里的设置优先（跨浏览器 / 无头模式一致）
   if (s.theme) o.theme = s.theme;
   if (s.avoid != null) o.avoid = s.avoid;
@@ -1745,7 +2557,7 @@ function wpStatusHint() {
   pingServer(true).then((up) => {
     el.textContent = up
       ? '本地服务已连接，可直接设置系统壁纸'
-      : '本地服务未启动：用 start.bat 启动本地服务后即可直接换壁纸（当前只能用「下载壁纸图片」）';
+      : '本地服务未启动：双击桌面「外贸制单系统」后即可直接换壁纸（当前只能用「下载壁纸图片」）';
     el.style.color = up ? '' : 'var(--danger, #c0392b)';
   });
 }
@@ -1763,7 +2575,7 @@ async function buildWallpaper(apply, silent) {
   if (!(await pingServer(true))) {
     // 本地服务没启动：退化为下载图片（双击桌面入口会自动启动服务）
     cv.toBlob(b => download(b, `交货日历-${calYear}年${calMonth + 1}月.png`), 'image/png');
-    if (!silent) toast('本地服务未启动，已改为下载图片；用 start.bat 启动本地服务后可直接换壁纸');
+    if (!silent) toast('本地服务未启动，已改为下载图片；双击桌面「外贸制单系统」后可直接换壁纸');
     return { ok: false, local: true };
   }
   let r;
@@ -1793,6 +2605,19 @@ async function downloadWallpaper() {
 }
 
 /* ---------- 导出 ---------- */
+async function exportPl(pi) {
+  const co = getPiCompany(pi);
+  try {
+    await ensureStamp(co);   // 抬头 logo 需要 base64
+    const { blob, filename } = await buildPlXlsx(pi, co, baseFont(), getTexts());
+    const ok = await saveToDir(blob, filename);
+    if (ok) toast(`已写入文件夹：${filename}`);
+    else { download(blob, filename); toast('Packing List 已导出'); }
+  } catch (e) {
+    console.error(e);
+    toast('导出失败：' + e.message);
+  }
+}
 function exportPdf(pi) {
   // 打印前确保预览是当前单据
   const backup = JSON.stringify(cur);
@@ -1837,6 +2662,8 @@ bindEditor();
 renderCustomerDatalist();
 fillEditor();
 initDir();
+bindBackupUI();
+bindMemos();
 
 /* ---------- 自动模式：计划任务用无头浏览器打开 index.html?wp=auto ----------
    只做一件事：按你保存的风格把当月壁纸重画一次并设为桌面，然后退出。 */
@@ -1853,8 +2680,38 @@ async function autoWallpaperRun() {
   }
 }
 const AUTO_WP = new URLSearchParams(location.search).get('wp') === 'auto';
+/* 截图模式：每日任务用无头浏览器打开 ?wp=auto&shot=1 ，页面只把壁纸画满视口，
+   由浏览器的 --screenshot 直接输出 PNG。全程不需要访问本地服务，绕开网络限制。 */
+const SHOT_WP = new URLSearchParams(location.search).get('shot') === '1';
 
-if (AUTO_WP) {
+async function autoWallpaperShot() {
+  const q = new URLSearchParams(location.search);
+  const s = state.settings.wp || {};
+  if (s.theme) $('#wp-theme').value = s.theme;
+  if (s.avoid != null) $('#wp-avoid').checked = s.avoid !== false;
+  const dpr = window.devicePixelRatio || 1;
+  const w = parseInt(q.get('w') || '', 10) || Math.round(screen.width * dpr);
+  const h = parseInt(q.get('h') || '', 10) || Math.round(screen.height * dpr);
+  try {
+    const cv = drawWallpaperCanvas(Object.assign(wpOptions(), { w, h }));
+    /* 让 canvas 铺满整个视口：截图时浏览器会按窗口物理像素还原，
+       这样无论 DPR 是多少都不会出现黑边。 */
+    document.body.innerHTML = '';
+    document.documentElement.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;width:100%;height:100%');
+    document.body.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;width:100vw;height:100vh');
+    cv.setAttribute('style', 'display:block;margin:0;padding:0;width:100vw;height:100vh');
+    document.body.appendChild(cv);
+    document.title = 'PI_WP_SHOT';
+    cv.setAttribute('data-shot', '1');
+  } catch (e) {
+    console.error(e);
+    document.title = 'PI_WP_SHOT_FAIL';
+  }
+}
+
+if (SHOT_WP) {
+  setTimeout(() => { autoWallpaperShot(); }, 400);
+} else if (AUTO_WP) {
   setTimeout(() => { autoWallpaperRun(); }, 600);
 } else {
   /* 打开软件：先把数据推到 data.js（每日自动壁纸要用），再按需刷新壁纸 */

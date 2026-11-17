@@ -2,7 +2,7 @@
 const path = require('path');
 const { chromium } = require('playwright-core');
 
-const FILE_URL = 'file:///' + __dirname.replace(/\\/g, '/') + '/index.html';
+const FILE_URL = 'file:///C:/Users/lenovo/WorkBuddy/2026-10-23-11-25-41/pi-system/index.html';
 const uses = [];
 function chk(name, got, want) {
   const ok = JSON.stringify(got) === JSON.stringify(want);
@@ -47,8 +47,8 @@ function chk(name, got, want) {
   const hint = await page.textContent('#wp-hint');
   chk('提示为“已连接”', hint.includes('已连接'), true);
 
-  // 6. 自动刷新壁纸默认不勾选（避免未经用户同意就改桌面）
-  chk('自动刷新壁纸默认关闭', await page.isChecked('#wp-auto'), false);
+  // 6. 自动刷新壁纸默认勾选
+  chk('自动刷新壁纸默认开启', await page.isChecked('#wp-auto'), true);
 
   chk('控制台无错误', errors.length ? errors.join(' | ') : 'none', 'none');
 

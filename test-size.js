@@ -17,7 +17,7 @@ const chk = (name, ok, extra) => {
   await page.goto(BASE);
   await page.waitForTimeout(400);
 
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Hyphen');
   await page.locator('#items-body input[data-k=model]').nth(0).fill('Soft Silicone Sleeve 14"');
   await page.locator('#items-body input[data-k=qty]').nth(0).fill('100');
   await page.locator('#items-body input[data-k=price]').nth(0).fill('5.5');

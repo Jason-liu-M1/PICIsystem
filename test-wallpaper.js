@@ -39,7 +39,7 @@ const WALL = path.join(process.env.LOCALAPPDATA || '', 'PI-System', 'wallpaper.p
   });
 
   /* 造两张单据：一张按日期，一张按天数推算 */
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Hyphen');
   await page.locator('#items-body input[data-k="model"]').nth(0).fill('Silicone Sleeve 14"');
   await page.locator('#items-body input[data-k="qty"]').nth(0).fill('10');
   await page.locator('#items-body input[data-k="price"]').nth(0).fill('12');

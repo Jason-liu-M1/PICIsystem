@@ -26,7 +26,7 @@ async function sheetStrings(file) {
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto(BASE);
   await page.waitForTimeout(400);
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Accezz');
   await page.locator('#items-body input[data-k=model]').nth(0).fill('Backcover Samsung A37');
   await page.locator('#items-body input[data-k=qty]').nth(0).fill('500');
   await page.locator('#items-body input[data-k=price]').nth(0).fill('6.9');
@@ -54,7 +54,7 @@ async function sheetStrings(file) {
   await page.waitForTimeout(350);
   const txt = await page.textContent('#sheet');
   chk('预览标题改为荷语', txt.includes('PROFORMA FACTUUR'), 'PROFORMA FACTUUR');
-  chk('预览 To: → Aan:', txt.includes('Aan:') && !txt.includes('To: A'), 'Aan: Demo Buyer');
+  chk('预览 To: → Aan:', txt.includes('Aan:') && !txt.includes('To: A'), 'Aan: Accezz');
   chk('预览列名 Artikel', txt.includes('Artikel'));
   chk('预览列名 Aantal', txt.includes('Aantal'));
   chk('预览税点标签替换', txt.includes('Belastingtarief:'));

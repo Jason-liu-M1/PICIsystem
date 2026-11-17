@@ -1,7 +1,11 @@
 /* 用 Node 验证 xlsx.js 生成器逻辑 */
 const fs = require('fs');
 const path = require('path');
-const JSZip = require('jszip');
+/* 用本地 vendor 的 JSZip，避免依赖 npm 安装 */
+const jsSrc = fs.readFileSync(path.join(__dirname, 'vendor', 'jszip.min.js'), 'utf8').replace("'use strict';", '');
+const jsMod = { exports: {} };
+new Function('module', 'exports', jsSrc)(jsMod, jsMod.exports);
+const JSZip = jsMod.exports;
 globalThis.JSZip = JSZip;
 
 // 载入 xlsx.js（浏览器全局脚本）
@@ -11,23 +15,23 @@ new Function('module', 'exports', 'require', src)(mod, mod.exports, require);
 const { buildPiXlsx } = mod.exports;
 
 const company = {
-  name: 'DEMO TRADING CO., LIMITED',
-  website: 'https://www.example.com',
-  address: 'Room 1001, 10/F, Sample Commercial Building, 88 Example Road, Kowloon, Hong Kong',
+  name: 'SCUTUM TECHNOLOGY (HONG KONG) CO., LIMITED',
+  website: 'http://www.scutum-tech.com',
+  address: 'FLAT/RM 1406B, 14/F THE BELGIAN BANK BUILDING NOS. 721-725 NATHAN ROAD MONGKOK',
   logo: '', __stampB64: null,
 };
 const bank = {
   label: '美金账 (USD)',
   rows: [
-    ['Beneficiary', 'DEMO TRADING CO., LIMITED'],
-    ['Bank', 'SAMPLE BANK LTD.'],
-    ['T/T Account (USD)', '000-000000-000'],
-    ['Swift Code', 'SAMPLEHKHH'],
+    ['Beneficiary', 'SCUTUM TECHNOLOGY (HONG KONG) CO., LIMITED'],
+    ['Bank', 'HSBC HK'],
+    ['T/T Account (USD)', '078-304961-838'],
+    ['Swift Code', 'HSBCHKHHHKH'],
   ],
 };
 
 const piCS = {
-  customer: 'Demo Buyer', no: '202601121200', date: '2026.01.12',
+  customer: 'Hyphen', no: '202601121200', date: '2026.01.12',
   currency: 'USD', showCS: true, incoterm: 'EXW', leadtime: 30,
   items: [
     { po: '', model: 'Soft Silicone Sleeve (With NFC) 14"', color: 'Black', size: "13.6'-14'", qty: 1, price: 50 },

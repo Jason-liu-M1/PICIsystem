@@ -22,7 +22,7 @@ async function fontNames(file) {
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto(BASE);
   await page.waitForTimeout(400);
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Hyphen');
   await page.locator('#items-body input[data-k=model]').nth(0).fill('Silicone Sleeve 14"');
   await page.locator('#items-body input[data-k=qty]').nth(0).fill('10');
   await page.locator('#items-body input[data-k=price]').nth(0).fill('5.5');

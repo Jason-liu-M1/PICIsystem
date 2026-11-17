@@ -18,6 +18,9 @@ if not defined PYW if exist "%LOCALAPPDATA%\Programs\Python\Python312\pythonw.ex
 if not defined PYW if exist "C:\Python313\pythonw.exe" set "PYW=C:\Python313\pythonw.exe"
 if not defined PYW if exist "C:\Python312\pythonw.exe" set "PYW=C:\Python312\pythonw.exe"
 
+if not defined PYW for /d %%D in ("%USERPROFILE%\.workbuddy\binaries\python\versions\*") do (
+  if exist "%%~fD\pythonw.exe" if not defined PYW set "PYW=%%~fD\pythonw.exe"
+)
 
 if not defined PYW goto NOPY
 if not exist "%~dp0launch.pyw" goto NOLAUNCH

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PICI System · 外贸 PI / CI 制单</title>
+<title>外贸 PI 制单系统</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,8 +12,8 @@
   <div class="brand">
     <span class="brand-mark">PI</span>
     <div>
-      <h1>PICI System</h1>
-      <p class="brand-sub">Proforma / Commercial Invoice</p>
+      <h1>外贸制单系统</h1>
+      <p class="brand-sub">Proforma Invoice Maker · v2026.11.16</p>
     </div>
   </div>
   <nav class="tabs">
@@ -22,6 +22,7 @@
     <button class="tab" data-page="customers">客户库</button>
     <button class="tab" data-page="stats">统计</button>
     <button class="tab" data-page="calendar">日历</button>
+    <button class="tab" data-page="memo">备忘录</button>
     <button class="tab" data-page="settings">设置</button>
   </nav>
 </header>
@@ -45,7 +46,7 @@
           </select>
         </label>
         <label class="field span2">客户名称 To:
-          <input id="f-customer" list="customer-list" placeholder="如 Acme Trading">
+          <input id="f-customer" list="customer-list" placeholder="如 Acme">
           <datalist id="customer-list"></datalist>
         </label>
         <label class="field">单号 NO.（时间戳）
@@ -107,6 +108,29 @@
             <option value="1">显示（英文大写金额）</option>
           </select>
         </label>
+        <div class="field span2">完单状态
+          <label class="switch"><input type="checkbox" id="f-done"><span>已完单（日历和壁纸里会变绿）</span></label>
+        </div>
+        <div class="field span2">装箱列（导出 Packing List 用）
+          <label class="switch"><input type="checkbox" id="f-showpl"><span>在明细里显示 CTNS / N.W / G.W / Meas 四列</span></label>
+        </div>
+        <label class="field">HS CODE<input id="f-plhs" placeholder="如 4202129000"></label>
+        <label class="field">Country of origin<input id="f-plorigin" value="China"></label>
+        <label class="field">Country of Destination<input id="f-pldest" placeholder="如 Dubai"></label>
+        <label class="field">C/NO.<input id="f-plcno" placeholder="留空自动算 1 / 总箱数"></label>
+        <label class="field span2">SHIP TO（收货地址，留空用客户地址）<input id="f-plshipto" placeholder="选客户后自动带出"></label>
+      </div>
+      <div id="pl-batch" class="pl-batch" style="display:none">
+        <b>批量填充装箱数据</b>
+        <div class="pl-batch-grid">
+          <label>箱规 (CM)<input id="plb-meas" placeholder="52*41*61.5"></label>
+          <label>N.W / 箱<input id="plb-nw" placeholder="9.6"></label>
+          <label>G.W / 箱<input id="plb-gw" placeholder="12.36"></label>
+        </div>
+        <div class="row-inline">
+          <label class="switch"><input type="checkbox" id="plb-empty" checked><span>只填空着的行</span></label>
+          <button id="btn-pl-batch" class="mini">套用到明细</button>
+        </div>
       </div>
     </div>
 
@@ -118,9 +142,17 @@
         </span>
       </h2>
       <div id="paste-box" class="paste-box" style="display:none">
-        <p class="hint">从 Excel / 邮件表格复制后粘贴（列顺序：PO · [Modelcode] · Model name · [Color] · [Size] · QTY · 单价；不含 Color/Size 时自动识别，也可只粘 型号·数量·单价）</p>
-        <textarea id="paste-text" rows="5" placeholder="每行一条产品，列之间用 Tab 分隔"></textarea>
+        <p class="hint">从 Excel 复制整块区域直接粘贴，<b>带表头会自动按表头识别列</b>（PO / P/N / Material Code / Color / CTNS / Q'ty / N.W / G.W / Meas）。<br>
+          没有表头时请选下面的格式：PI 明细是「PO · [编码] · 型号 · [颜色] · [尺码] · 数量 · 单价」，PL 明细是「CTN · P/N · Material Code · Color · PO · CTNS · Qty · N.W · G.W · Meas」。</p>
+        <textarea id="paste-text" rows="6" placeholder="每行一条产品，列之间用 Tab 分隔（从 Excel 复制即为此格式）"></textarea>
         <div class="row-inline">
+          <label class="field" style="flex:0 0 150px;margin:0">格式
+            <select id="paste-mode">
+              <option value="auto">自动识别</option>
+              <option value="pi">PI 明细（价格）</option>
+              <option value="pl">PL 明细（装箱）</option>
+            </select>
+          </label>
           <button id="btn-paste-apply" class="mini">导入</button>
           <button id="btn-paste-cancel" class="mini">取消</button>
           <label class="switch"><input type="checkbox" id="paste-append" checked><span>追加到现有行</span></label>
@@ -164,7 +196,9 @@
     <div class="actions">
       <button id="btn-save" class="btn primary">保存到历史</button>
       <button id="btn-undo" class="btn ghost" title="覆盖保存前会自动备份旧版本，误覆盖时点这里还原">撤回保存</button>
+      <button id="btn-to-ci" class="btn" title="把当前 PI 复制成一份 CI，原单保留">转成 CI</button>
       <button id="btn-xlsx" class="btn">导出 Excel</button>
+      <button id="btn-pl" class="btn" title="按模板生成装箱单">导出 Packing List</button>
       <button id="btn-pdf" class="btn">导出 PDF</button>
       <button id="btn-new" class="btn ghost">新建单据</button>
     </div>
@@ -178,11 +212,16 @@
 <!-- ============ 历史存档 ============ -->
 <section id="page-history" class="page">
   <div class="card no-print">
-    <h2>历史 PI 存档 <button id="btn-undo-h" class="mini" title="撤回最近一次覆盖保存，恢复旧版本">撤回上次保存</button></h2>
+    <h2>历史存档
+      <span class="head-btns">
+        <label class="switch"><input type="checkbox" id="hist-show-superseded"><span>显示已转 CI 的 PI</span></label>
+        <button id="btn-undo-h" class="mini" title="撤回最近一次覆盖保存，恢复旧版本">撤回上次保存</button>
+      </span>
+    </h2>
     <div class="table-scroll">
       <table class="edit-table" id="history-table">
         <thead><tr>
-          <th>单号 NO.</th><th>日期</th><th>客户</th><th>数量</th><th>金额</th><th>币种</th><th>保存时间</th><th>操作</th>
+          <th>单号 NO.</th><th>类型</th><th>日期</th><th>客户</th><th>PO 号</th><th>数量</th><th>金额</th><th>币种</th><th>状态</th><th>保存时间</th><th>操作</th>
         </tr></thead>
         <tbody id="history-body"></tbody>
       </table>
@@ -191,19 +230,19 @@
   </div>
 </section>
 
-<!-- ============ 客户库 ============ -->
+<!-- ============ 客户档案 ============ -->
 <section id="page-customers" class="page">
   <div class="card no-print">
-    <h2>客户库 <button id="btn-add-customer" class="mini">+ 新增客户</button></h2>
-    <div class="table-scroll">
-      <table class="edit-table" id="customers-table">
-        <thead><tr>
-          <th>名称</th><th>联系人</th><th>邮箱</th><th>电话</th><th>地址</th><th>通用模板</th><th>操作</th>
-        </tr></thead>
-        <tbody id="customers-body"></tbody>
-      </table>
+    <h2>客户档案
+      <span class="head-btns">
+        <button id="btn-add-customer" class="mini">+ 新增客户</button>
+      </span>
+    </h2>
+    <p class="hint">左边选客户，右边维护资料与出货习惯。目的国 / HS CODE / SHIP TO / 箱规习惯填过之后，做 PI 和 Packing List 时会自动带出。</p>
+    <div class="cust-wrap">
+      <div class="cust-list" id="cust-list"></div>
+      <div class="cust-detail" id="cust-detail"><p class="hint">左侧还没有客户，点「+ 新增客户」开始。</p></div>
     </div>
-    <p class="hint" id="customers-empty">暂无客户，点击「新增客户」。</p>
   </div>
 </section>
 
@@ -251,6 +290,8 @@
       <span><i class="dot soon"></i>30 天内</span>
       <span><i class="dot later"></i>30 天以上</span>
       <span><i class="dot est"></i>推算（单据日期+天数）</span>
+      <span><i class="dot done"></i>已完单</span>
+      <span><i class="dot memo"></i>备忘（点击跳转）</span>
     </div>
   </div>
   <div class="card no-print">
@@ -260,7 +301,7 @@
 
   <div class="card no-print">
     <h2>桌面壁纸</h2>
-    <p class="hint">把当前显示的月份画成桌面壁纸，客户名、单号、交货日直接印在桌面上，抬眼就知道哪些货该交。<b>需通过 start.bat 启动</b>才能自动设置系统壁纸；双击 index.html 打开时请用「下载壁纸图片」手动设置。</p>
+    <p class="hint">把当前显示的月份画成桌面壁纸，客户名、单号、交货日直接印在桌面上，抬眼就知道哪些货该交。<b>右侧看板底部会列出「待办备忘」（未完成的，最多 6 条）</b>，逾期显示红色。<b>需通过 start.bat 启动</b>才能自动设置系统壁纸；双击 index.html 打开时请用「下载壁纸图片」手动设置。</p>
     <div class="row-inline" style="flex-wrap:wrap;margin-bottom:10px">
       <label class="field" style="flex:0 0 140px">风格
         <select id="wp-theme">
@@ -279,6 +320,32 @@
     <div id="wp-preview-wrap" style="display:none;margin-top:10px">
       <img id="wp-preview" alt="壁纸预览" style="width:100%;border:2px solid var(--line);border-radius:var(--radius)">
     </div>
+  </div>
+</section>
+
+<!-- ============ 备忘录 ============ -->
+<section id="page-memo" class="page">
+  <div class="card no-print">
+    <h2>
+      备忘录
+      <span class="head-btns"><span class="hint" id="memo-count" style="margin:0"></span></span>
+    </h2>
+    <div class="memo-add">
+      <input id="memo-text" placeholder="要做什么？例如：给 Acme 发尾款水单，周五前催一次（回车即可添加）">
+      <input id="memo-due" type="date" title="提醒日期，可留空">
+      <button id="memo-add" class="btn primary">添加</button>
+    </div>
+    <div class="row-inline memo-bar" style="flex-wrap:wrap">
+      <select id="memo-filter">
+        <option value="open">未完成</option>
+        <option value="all">全部</option>
+        <option value="done">已完成</option>
+      </select>
+      <input id="memo-search" placeholder="搜索备忘录内容">
+      <button id="memo-clear-done" class="btn ghost">清理已完成</button>
+      <span class="hint" style="margin:0">带日期的备忘会同步显示在「日历」格子里</span>
+    </div>
+    <div id="memo-list"></div>
   </div>
 </section>
 
@@ -373,6 +440,24 @@
       <button id="btn-clear-dir" class="mini" style="margin-top:8px">取消自动落盘</button>
     </div>
 
+    <div class="card span2">
+      <h2>自动备份（推荐）</h2>
+      <p class="hint">每次保存单据后，自动往下面的文件夹写一份带时间戳的备份，只保留最近 30 份；点「恢复」可以回到任意一版。换电脑或误操作都能救回来。</p>
+      <div class="row-inline" style="margin-bottom:8px">
+        <label class="field" style="flex:1;margin:0">备份文件夹
+          <input id="backup-dir" placeholder="G:\Jason\data">
+        </label>
+        <button id="btn-backup-save-dir" class="mini">保存路径</button>
+        <button id="btn-backup-open" class="mini">打开文件夹</button>
+      </div>
+      <div class="row-inline" style="margin-bottom:8px;flex-wrap:wrap">
+        <label class="switch"><input type="checkbox" id="backup-auto" checked><span>保存后自动备份</span></label>
+        <button id="btn-backup-now" class="btn primary">立即备份</button>
+        <button id="btn-backup-refresh" class="mini">刷新列表</button>
+      </div>
+      <div id="backup-list"><p class="hint">读取中…</p></div>
+    </div>
+
     <div class="card">
       <h2>数据备份</h2>
       <div class="actions">
@@ -381,7 +466,36 @@
         <label class="btn file-btn">导入数据<input type="file" id="btn-import-json" accept=".json" hidden></label>
         <button id="btn-wipe" class="btn danger">清空全部数据</button>
       </div>
-      <p class="hint">点「同步数据到文件夹」后，客户库 / 历史单据 / 抬头 / 银行账户 / 设置会写进 <b>assets\data.js</b>。<b>整个 PICIsystem 文件夹拷到别的电脑，打开就自动恢复</b>，不用再导入。<br>数据平时存在本机浏览器，建议定期同步一次。<br><b>注意</b>：「双击 index.html 打开」和「start.bat 打开」是两套独立的本机数据。切换打开方式前，先在原来的方式里点一次上面的同步按钮，换过来刷新即可看到同样的数据。</p>
+      <p class="hint">点「同步数据到文件夹」后，客户库 / 历史单据 / 抬头 / 银行账户 / 设置会写进 <b>assets\data.js</b>。<b>整个 pi-system 文件夹拷到别的电脑，打开就自动恢复</b>，不用再导入。<br>数据平时存在本机浏览器，建议定期同步一次。<br><b>注意</b>：「双击 index.html 打开」和「start.bat 打开」是两套独立的本机数据。切换打开方式前，先在原来的方式里点一次上面的同步按钮，换过来刷新即可看到同样的数据。</p>
+    </div>
+
+    <div class="card span2">
+      <h2>更新记录</h2>
+      <div class="changelog">
+        <div class="cl-item">
+          <b>v2026.11.16</b>
+          <ul>
+            <li><b>历史存档新增「PO 号」列</b>：直接显示每张单据的客户 PO 号（多行 PO 会自动去重合并），不用再逐张打开核对；PO 太长时最多显示两行，鼠标悬停可看完整内容。</li>
+          </ul>
+        </div>
+        <div class="cl-item">
+          <b>v2026.11.13</b>
+          <ul>
+            <li><b>新增「备忘录」</b>：顶栏多一个标签，随手记要办的事，可设提醒日期、勾选完成、搜索、按未完成/全部/已完成筛选；带日期的备忘会自动出现在「日历」格子里，点一下跳回备忘录。</li>
+            <li>备忘录随其他数据一起保存（本机 + assets\data.js 同步），换电脑不丢。</li>
+            <li><b>壁纸也能看到待办</b>：桌面壁纸右侧看板底部新增「待办备忘」区块（未完成、最多 6 条，逾期标红）；顶部统计也显示「待办 N 条」。增删改备忘后，开着「自动刷新壁纸」会自动重画。</li>
+          </ul>
+        </div>
+        <div class="cl-item">
+          <b>上一版</b>
+          <ul>
+            <li>PL 导出：去掉印章图片、公司抬头名居中、行高列宽加大，单页打印不再被切断。</li>
+            <li>客户库改为左列列表 + 右侧详情，新增 Packing List 出货习惯字段并自动带出。</li>
+            <li>PL 支持表头识别整段粘贴、行末「↓」沿用上一行、批量填充箱规。</li>
+            <li>PI 转 CI 改为双向关联归档，历史页默认隐藏已转 CI 的 PI，日历与统计不再重复计数。</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </div>
 </section>

@@ -10,12 +10,9 @@ function chk(name, cond, extra) {
   (cond ? pass++ : fail++);
   console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (extra !== undefined ? '  -> ' + extra : ''));
 }
-const PLACEHOLDER = '/* 数据快照：整个文件夹拷到别的电脑，打开即自动载入（会保存单据时自动更新） */\n'
+const PLACEHOLDER = '/* 数据快照：整个文件夹拷到别的电脑，打开即自动载入（会在你保存单据时自动更新） */\n'
   + 'window.PI_SEED_DATA = {"__savedAt":0,"companies":[],"customers":[],"pis":[],"banks":{},"settings":{}};\n';
-// 备份原有快照，测试从空状态开始，结束后原样还回去（不破坏仓库里的演示数据）
-const ORIGINAL = fs.existsSync(DATA) ? fs.readFileSync(DATA, 'utf8') : PLACEHOLDER;
-fs.writeFileSync(DATA, PLACEHOLDER, 'utf8');
-const restore = () => { try { fs.writeFileSync(DATA, ORIGINAL, 'utf8'); } catch (e) {} };
+if (!fs.existsSync(DATA)) fs.writeFileSync(DATA, PLACEHOLDER, 'utf8');
 
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -31,10 +28,10 @@ const restore = () => { try { fs.writeFileSync(DATA, ORIGINAL, 'utf8'); } catch 
   // 造点数据：客户 + 单据 + 改设置
   await page.click('[data-page="customers"]');
   await page.click('#btn-add-customer');
-  await page.locator('#customers-body input[data-k="name"]').last().fill('Demo Buyer');
-  await page.locator('#customers-body input[data-k="email"]').last().fill('buyer@example.com');
+  await page.locator('#customers-body input[data-k="name"]').last().fill('Accezz');
+  await page.locator('#customers-body input[data-k="email"]').last().fill('buy@accezz.nl');
   await page.click('[data-page="invoice"]');
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Accezz');
   await page.locator('#items-body input[data-k=model]').nth(0).fill('Backcover A37');
   await page.locator('#items-body input[data-k=qty]').nth(0).fill('500');
   await page.locator('#items-body input[data-k=price]').nth(0).fill('6.9');
@@ -49,7 +46,7 @@ const restore = () => { try { fs.writeFileSync(DATA, ORIGINAL, 'utf8'); } catch 
   await page.waitForTimeout(700);
   chk('生成 assets/data.js', fs.existsSync(DATA), fs.existsSync(DATA) ? fs.statSync(DATA).size + ' bytes' : 'missing');
   const seedTxt = fs.existsSync(DATA) ? fs.readFileSync(DATA, 'utf8') : '';
-  chk('快照含客户 Demo Buyer', seedTxt.includes('Demo Buyer'));
+  chk('快照含客户 Accezz', seedTxt.includes('Accezz'));
   chk('快照含单据 Backcover', seedTxt.includes('Backcover A37'));
   chk('快照含 __savedAt', seedTxt.includes('__savedAt'));
 
@@ -64,16 +61,16 @@ const restore = () => { try { fs.writeFileSync(DATA, ORIGINAL, 'utf8'); } catch 
   await page2.waitForTimeout(300);
   const names = await page2.locator('#customers-body input[data-k="name"]').evaluateAll(
     els => els.map(e => e.value));
-  chk('新电脑自动恢复客户库', names.includes('Demo Buyer'), JSON.stringify(names));
+  chk('新电脑自动恢复客户库', names.includes('Accezz'), JSON.stringify(names));
   await page2.click('[data-page="history"]');
   await page2.waitForTimeout(300);
   const hist = await page2.textContent('#history-body');
-  chk('新电脑自动恢复历史单据', hist.includes('Demo Buyer'));
+  chk('新电脑自动恢复历史单据', hist.includes('Accezz'));
   chk('新电脑无报错', errs2.length === 0, errs2.slice(0, 2).join(' | ') || 'none');
 
   chk('原机无报错', errs.length === 0, errs.slice(0, 2).join(' | ') || 'none');
   await browser.close();
-  restore();   // 还原测试前的快照
+  fs.writeFileSync(DATA, PLACEHOLDER, 'utf8');   // 还原占位，不带走测试数据
   console.log('\n' + (fail ? 'FAILED ' + fail : 'ALL PASSED') + '  (pass ' + pass + ')');
   process.exit(fail ? 1 : 0);
 })();

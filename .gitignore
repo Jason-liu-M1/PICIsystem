@@ -22,3 +22,16 @@ node_modules/
 
 # 本机推送辅助脚本
 push.bat
+
+# PL 排版校验与渲染产物
+pl-*.xlsx
+pl-*.pdf
+*.pdf
+pl-*.png
+wp-*.png
+
+# 界面截图（本地留档，不入库）
+memo-*.png
+PL导出效果.png
+历史-PO列.png
+壁纸-待办预览.png

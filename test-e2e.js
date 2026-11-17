@@ -20,7 +20,7 @@ function check(name, actual, expected) {
   await page.waitForTimeout(400);
 
   // 1. 基础制单
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Hyphen');
   await page.locator('#items-body input[data-k="model"]').nth(0).fill('Soft Silicone Sleeve 14"');
   await page.click('#btn-add-item');
   await page.locator('#items-body input[data-k="model"]').nth(1).fill('Sleeve 15"');
@@ -30,7 +30,7 @@ function check(name, actual, expected) {
   await page.waitForTimeout(200);
   let pv = await page.textContent('#sheet');
   check('预览含 PROFORMA', pv.includes('PROFORMA INVOICE'), true);
-  check('预览含客户', pv.includes('Demo Buyer'), true);
+  check('预览含客户', pv.includes('Hyphen'), true);
   check('合计金额 135', await page.textContent('#sum-amount'), '135.00');
 
   // 2. 含税金
@@ -72,7 +72,7 @@ function check(name, actual, expected) {
   await page.waitForTimeout(200);
   await page.click('#btn-add-company');
   await page.waitForTimeout(150);
-  await page.fill('#s-name', 'DEMO BRANCH CO., LTD.');
+  await page.fill('#s-name', '深圳市恒翊科技有限公司');
   await page.waitForTimeout(150);
   await page.click('[data-page="invoice"]');
   await page.waitForTimeout(150);
@@ -81,21 +81,21 @@ function check(name, actual, expected) {
   await page.selectOption('#f-company', { index: 1 });
   await page.waitForTimeout(200);
   pv = await page.textContent('#sheet');
-  check('切换抬头生效', pv.includes('DEMO BRANCH CO., LTD.'), true);
+  check('切换抬头生效', pv.includes('深圳市恒翊科技有限公司'), true);
 
   // 8. 保存 + 历史
   await page.click('#btn-save');
   await page.waitForTimeout(200);
   await page.click('[data-page="history"]');
   await page.waitForTimeout(200);
-  check('历史含记录', (await page.textContent('#history-body')).includes('Demo Buyer'), true);
+  check('历史含记录', (await page.textContent('#history-body')).includes('Hyphen'), true);
 
   // 9. 统计
   await page.click('[data-page="stats"]');
   await page.waitForTimeout(250);
   const stat = await page.textContent('#stat-cards');
   check('统计有卡片', stat.includes('累计单据'), true);
-  check('客户占比有内容', (await page.textContent('#stat-customer')).includes('Demo Buyer'), true);
+  check('客户占比有内容', (await page.textContent('#stat-customer')).includes('Hyphen'), true);
 
   // 10. 导出 Excel（文件名前缀 CI）
   await page.click('[data-page="invoice"]');

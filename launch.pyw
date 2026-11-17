@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PICI System 启动器
+"""外贸制单系统 启动器
 1) 检查本地服务（127.0.0.1:8899）是否在跑，没跑就后台拉起 server.py
 2) 打开系统页面
    - 默认用 index.html（file://）：数据就在本机浏览器里，壁纸通过本地服务设置
@@ -66,7 +66,7 @@ def start_server():
     )
 
 
-def msgbox(text, title="PICI System"):
+def msgbox(text, title="外贸制单系统"):
     if os.name != "nt":
         print(text)
         return
@@ -78,7 +78,7 @@ def msgbox(text, title="PICI System"):
 
 
 def repair_daily_task():
-    """每天最多一次：若计划任务里的 Python 路径变了（例如 Python 升级或重装），
+    """每天最多一次：若计划任务里的 Python 路径变了（例如 WorkBuddy 升级了自带 Python），
     自动把任务动作修正到当前解释器，避免「每日自动更新壁纸」悄悄失效。"""
     try:
         flag_dir = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "PI-System")

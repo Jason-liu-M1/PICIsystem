@@ -15,10 +15,6 @@ function check(name, actual, expected) {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
 
-  // 测试不依赖仓库自带的演示数据：拦截数据快照，让页面从空状态开始
-  await page.route('**/assets/data.js', route => route.fulfill({
-    status: 200, contentType: 'application/javascript', body: 'window.PI_SEED_DATA = null;',
-  }));
   await page.goto('http://127.0.0.1:8899/index.html', { waitUntil: 'load' });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'load' });
@@ -34,7 +30,7 @@ function check(name, actual, expected) {
   await page.selectOption('#f-showmv', '0');
 
   /* ---------- 2. 交期按日期 ---------- */
-  await page.fill('#f-customer', 'Demo Buyer');
+  await page.fill('#f-customer', 'Hyphen');
   await page.locator('#items-body input[data-k="model"]').nth(0).fill('Silicone Sleeve 14"');
   await page.locator('#items-body input[data-k="qty"]').nth(0).fill('10');
   await page.locator('#items-body input[data-k="price"]').nth(0).fill('12');
@@ -105,16 +101,16 @@ function check(name, actual, expected) {
   }
   check('翻到 12 月', (await page.textContent('#cal-title')).includes('12 月'), true);
   const dec = await page.textContent('#cal-grid');
-  check('12/26 显示客户 Demo Buyer', dec.includes('Demo Buyer'), true);
+  check('12/26 显示客户 Hyphen', dec.includes('Hyphen'), true);
   const noText = await page.locator('#items-body').count();
-  check('12 月清单含 Demo Buyer', (await page.textContent('#cal-list')).includes('Demo Buyer'), true);
+  check('12 月清单含 Hyphen', (await page.textContent('#cal-list')).includes('Hyphen'), true);
   check('12 月事件非推算', await page.locator('#cal-grid .cal-ev:not(.est)').count() > 0, true);
 
   // 客户筛选
-  await page.selectOption('#cal-filter', 'Demo Buyer');
+  await page.selectOption('#cal-filter', 'Hyphen');
   await page.waitForTimeout(250);
   const filtered = await page.textContent('#cal-grid');
-  check('筛选后仅 Demo Buyer', filtered.includes('Demo Buyer') && !filtered.includes('Acme'), true);
+  check('筛选后仅 Hyphen', filtered.includes('Hyphen') && !filtered.includes('Acme'), true);
   await page.selectOption('#cal-filter', '');
   await page.waitForTimeout(200);
 
@@ -139,7 +135,7 @@ function check(name, actual, expected) {
   await page.check('#cal-est');
 
   /* ---------- 5. PO 号显示 + 撤回保存 ---------- */
-  // 当前在制单页，载入的是 Demo Buyer（12/26）单
+  // 当前在制单页，载入的是 Hyphen（12/26）单
   await page.click('[data-page="invoice"]');
   await page.waitForTimeout(250);
   await page.locator('#items-body input[data-k="po"]').nth(0).fill('PO-8899');
@@ -171,7 +167,7 @@ function check(name, actual, expected) {
   check('覆盖后存档被改错', savedCust, '改错的客户');
   await page.click('#btn-undo');
   await page.waitForTimeout(300);
-  check('撤回后客户恢复', await page.inputValue('#f-customer'), 'Demo Buyer');
+  check('撤回后客户恢复', await page.inputValue('#f-customer'), 'Hyphen');
   check('撤回后 PO 恢复', await page.locator('#items-body input[data-k="po"]').nth(0).inputValue(), 'PO-8899');
   check('仍有更早的撤回记录可用', await page.isEnabled('#btn-undo'), true);
   await page.click('#btn-undo');
