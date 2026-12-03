@@ -14,19 +14,20 @@ const mod = { exports: {} };
 new Function('module', 'exports', 'require', src)(mod, mod.exports, require);
 const { buildPiXlsx } = mod.exports;
 
+/* 演示数据：公开仓库不要放真实抬头 / 银行账号 */
 const company = {
-  name: 'SCUTUM TECHNOLOGY (HONG KONG) CO., LIMITED',
-  website: 'http://www.scutum-tech.com',
-  address: 'FLAT/RM 1406B, 14/F THE BELGIAN BANK BUILDING NOS. 721-725 NATHAN ROAD MONGKOK',
+  name: 'DEMO TRADING CO., LIMITED',
+  website: 'https://www.example.com',
+  address: 'Room 1001, 10/F, Sample Commercial Building, 88 Example Road, Kowloon, Hong Kong',
   logo: '', __stampB64: null,
 };
 const bank = {
   label: '美金账 (USD)',
   rows: [
-    ['Beneficiary', 'SCUTUM TECHNOLOGY (HONG KONG) CO., LIMITED'],
-    ['Bank', 'HSBC HK'],
-    ['T/T Account (USD)', '078-304961-838'],
-    ['Swift Code', 'HSBCHKHHHKH'],
+    ['Beneficiary', 'DEMO TRADING CO., LIMITED'],
+    ['Bank', 'SAMPLE BANK LTD.'],
+    ['T/T Account (USD)', '000-000000-000'],
+    ['Swift Code', 'SAMPLEHKHH'],
   ],
 };
 

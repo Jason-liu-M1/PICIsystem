@@ -16,6 +16,11 @@ function check(name, actual, expected) {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
 
+  /* 隔离真实数据快照：用例按「全新空数据」设计断言（如「抬头下拉含两个主体」），
+     assets/data.js 里的真实抬头/自定义文本会让前提失效。 */
+  await page.route('**/assets/data.js', r => r.fulfill({
+    status: 200, contentType: 'application/javascript', body: '/* isolated for test */'
+  }));
   await page.goto('http://127.0.0.1:8899/index.html', { waitUntil: 'load' });
   await page.waitForTimeout(400);
 

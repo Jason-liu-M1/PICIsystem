@@ -15,6 +15,11 @@ function check(name, actual, expected) {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
 
+  /* 隔离真实数据快照：用例按「全新空数据」设计断言，assets/data.js 里的
+     真实单据/抬头/设置会让前提失效（属测试环境问题，非产品 BUG）。 */
+  await page.route('**/assets/data.js', r => r.fulfill({
+    status: 200, contentType: 'application/javascript', body: '/* isolated for test */'
+  }));
   await page.goto('http://127.0.0.1:8899/index.html', { waitUntil: 'load' });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'load' });
@@ -114,8 +119,9 @@ function check(name, actual, expected) {
   await page.selectOption('#cal-filter', '');
   await page.waitForTimeout(200);
 
-  // 点击日历事件 -> 载入单据
-  const badge = page.locator('#cal-grid .cal-ev').first();
+  // 点击「日期模式」那张（Hyphen / 12-26）载入单据。
+  // 12 月里还有推算单据 Acme（排在 12/26 之前），用 first() 会点错。
+  const badge = page.locator('#cal-grid .cal-ev').filter({ hasText: 'Hyphen' }).first();
   const badgeText = (await badge.textContent()).trim();
   await badge.click();
   await page.waitForTimeout(300);

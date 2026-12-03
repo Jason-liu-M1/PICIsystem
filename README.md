@@ -80,6 +80,7 @@ PICIsystem/
 - **PDF 导出**：`window.print()` + A4 打印样式，输出矢量文字，不是截图。
 - **数据存储**：默认 `localStorage`；`server.py` 提供 `POST /api/save-data` 把快照写进 `assets/data.js`，实现换电脑迁移与自动备份。
 - **桌面壁纸**：浏览器画 canvas → 传 PNG 给本地服务 → 存到 `%LOCALAPPDATA%\PI-System\wallpaper.png` → 调 Windows API `SystemParametersInfoW` 设为壁纸。
+- **每日自动刷新**：`daily.py` 由 Windows 计划任务 `PI-Wallpaper-Daily` 调用，进程内起一次性 HTTP 服务 + 无头 Edge 打开 `?wp=auto`，页面把画好的 PNG 回传，主进程落盘并设为壁纸；单次约 10 秒，带超时与看门狗，不依赖打开软件或服务常驻。运行记录见 `daily.log`。
 
 ## 演示数据
 

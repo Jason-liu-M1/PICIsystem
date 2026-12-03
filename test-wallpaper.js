@@ -114,7 +114,13 @@ const WALL = path.join(process.env.LOCALAPPDATA || '', 'PI-System', 'wallpaper.p
   await page.click('#cal-next');
   await page.waitForTimeout(900);
   const title = await page.textContent('#cal-title');
-  check('翻月后仍在日历页', title.includes('12 月'), true);
+  /* 动态算「下个月」，不要写死月份：否则跨月后每月都会误报 */
+  const expectTitle = await page.evaluate(() => {
+    const n = new Date();
+    const m = new Date(n.getFullYear(), n.getMonth() + 1, 1);
+    return `${m.getFullYear()} 年 ${m.getMonth() + 1} 月`;
+  });
+  check('翻月后日历切到下月', title.trim() === expectTitle, true);
   const resp2 = await page.evaluate(() => window.__wpResp);
   check('翻月不自动提交（仅本地重绘）', resp2 && resp2.bytes, resp && resp.bytes);
 

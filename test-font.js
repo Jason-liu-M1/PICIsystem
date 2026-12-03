@@ -20,6 +20,11 @@ async function fontNames(file) {
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  /* 隔离真实数据快照：用例断言「默认跟随全局 Arial」，真实 settings.fonts
+     会覆盖默认值，必须先隔离。 */
+  await page.route('**/assets/data.js', r => r.fulfill({
+    status: 200, contentType: 'application/javascript', body: '/* isolated for test */'
+  }));
   await page.goto(BASE);
   await page.waitForTimeout(400);
   await page.fill('#f-customer', 'Hyphen');

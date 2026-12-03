@@ -34,7 +34,7 @@ const DEFAULT_BANK_USD = [
   ['Beneficiary', 'DEMO TRADING CO., LIMITED'],
   ['Address', 'Room 1001, 10/F, Sample Commercial Building, 88 Example Road, Kowloon, Hong Kong'],
   ['Bank', 'SAMPLE BANK LTD.'],
-  ['Bank Address', '1 Demo Street, Central, Hong Kong'],
+  ['Bank Address', "1 Demo Street, Central, Hong Kong"],
   ['T/T Account (USD)', '000-000000-000'],
   ['Swift Code', 'SAMPLEHKHH'],
 ];
@@ -163,15 +163,21 @@ function autoMirror() {
   // 本地服务在跑时，保存后静默把数据快照写进 assets/data.js
   // 作用：① 自动备份 ② 计划任务的每日壁纸能从 data.js 读到最新单据
   // 只在 file://（也就是你日常双击打开的入口）写，避免测试页面把脏数据写进快照
-  if (!serverUp) return;
   if (location.protocol !== 'file:') return;
   if (window.__PI_NO_MIRROR) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    fetch(apiUrl('save-data'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state),
-    }).catch(() => {});
+  syncTimer = setTimeout(async () => {
+    /* 服务常常比页面晚 1~2 秒才起来；这里再探一次，避免 data.js 停在旧数据，
+       否则每日自动壁纸虽然天天重画，内容却是几天前的。 */
+    let up = serverUp;
+    if (!up) up = await pingServer(true);
+    if (!up) return;
+    try {
+      await fetch(apiUrl('save-data'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+      });
+    } catch (e) { /* 服务没起就算了，下次保存 / 打开软件还会再同步 */ }
   }, 1200);
 }
 
@@ -197,11 +203,15 @@ function mirrorNow() {
 function applyFolderSeed() {
   const seed = window.PI_SEED_DATA;
   if (!seed || typeof seed !== 'object' || !seed.companies) return false;
+  /* 自动壁纸模式（?wp=auto / ?shot=1）跑在全新的临时浏览器 profile 里，
+     localStorage 与日常入口不共享，必须无条件以 data.js 快照为准。 */
+  const q = new URLSearchParams(location.search);
+  const forced = q.get('wp') === 'auto' || q.get('shot') === '1';
   const raw = localStorage.getItem(LS_KEY);
   let localAt = 0;
   try { localAt = Number((JSON.parse(raw || '{}').__savedAt) || 0); } catch (e) { localAt = 0; }
   const seedAt = Number(seed.__savedAt) || 0;
-  if (raw && seedAt <= localAt) return false;
+  if (!forced && raw && seedAt <= localAt) return false;
   state = normalize(seed);
   state.__savedAt = seedAt || Date.now();
   save();
@@ -2671,7 +2681,13 @@ async function autoWallpaperRun() {
   const s = state.settings.wp || {};
   if (s.theme) $('#wp-theme').value = s.theme;
   if (s.avoid != null) $('#wp-avoid').checked = !!s.avoid;
-  if (!(await pingServer(true))) { document.title = 'PI_WP_NOSERVER'; return; }
+  /* 一次性服务可能比页面晚就绪，给几次短重试，别一上来就判定 NOSERVER */
+  let up = false;
+  for (let i = 0; i < 6 && !up; i++) {
+    up = await pingServer(true);
+    if (!up) await new Promise(r => setTimeout(r, 400));
+  }
+  if (!up) { document.title = 'PI_WP_NOSERVER'; return; }
   try {
     const r = await buildWallpaper(true, true);
     document.title = (r && r.applied) ? 'PI_WP_DONE' : 'PI_WP_FAIL';
@@ -2694,12 +2710,13 @@ async function autoWallpaperShot() {
   const h = parseInt(q.get('h') || '', 10) || Math.round(screen.height * dpr);
   try {
     const cv = drawWallpaperCanvas(Object.assign(wpOptions(), { w, h }));
-    /* 让 canvas 铺满整个视口：截图时浏览器会按窗口物理像素还原，
-       这样无论 DPR 是多少都不会出现黑边。 */
+    /* 用物理像素写死宽高（不要用 100vw/100vh）：new headless 下 100vh
+       与 --window-size 不一致，会在底部留一条黑边。 */
+    const px = 'width:' + w + 'px;height:' + h + 'px';
     document.body.innerHTML = '';
-    document.documentElement.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;width:100%;height:100%');
-    document.body.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;width:100vw;height:100vh');
-    cv.setAttribute('style', 'display:block;margin:0;padding:0;width:100vw;height:100vh');
+    document.documentElement.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;' + px);
+    document.body.setAttribute('style', 'margin:0;padding:0;overflow:hidden;background:#000;' + px);
+    cv.setAttribute('style', 'display:block;margin:0;padding:0;' + px);
     document.body.appendChild(cv);
     document.title = 'PI_WP_SHOT';
     cv.setAttribute('data-shot', '1');
@@ -2714,12 +2731,16 @@ if (SHOT_WP) {
 } else if (AUTO_WP) {
   setTimeout(() => { autoWallpaperRun(); }, 600);
 } else {
-  /* 打开软件：先把数据推到 data.js（每日自动壁纸要用），再按需刷新壁纸 */
-  setTimeout(() => {
-    pingServer(true).then((up) => {
-      if (!up) return;
-      mirrorNow();
-      if ($('#wp-auto') && $('#wp-auto').checked) buildWallpaper(true, true).catch(() => {});
-    });
+  /* 打开软件：先把数据推到 data.js（每日自动壁纸要用），再按需刷新壁纸。
+     服务可能比页面晚就绪，给几次短重试，确保快照与壁纸都真正刷新。 */
+  setTimeout(async () => {
+    let up = false;
+    for (let i = 0; i < 6 && !up; i++) {
+      up = await pingServer(true);
+      if (!up) await new Promise(r => setTimeout(r, 400));
+    }
+    if (!up) return;
+    mirrorNow();
+    if ($('#wp-auto') && $('#wp-auto').checked) buildWallpaper(true, true).catch(() => {});
   }, 1200);
 }

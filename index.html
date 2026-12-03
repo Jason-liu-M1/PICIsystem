@@ -13,7 +13,7 @@
     <span class="brand-mark">PI</span>
     <div>
       <h1>外贸制单系统</h1>
-      <p class="brand-sub">Proforma Invoice Maker · v2026.11.16</p>
+      <p class="brand-sub">Proforma Invoice Maker · v2026.12.03</p>
     </div>
   </div>
   <nav class="tabs">
@@ -46,7 +46,7 @@
           </select>
         </label>
         <label class="field span2">客户名称 To:
-          <input id="f-customer" list="customer-list" placeholder="如 Acme">
+          <input id="f-customer" list="customer-list" placeholder="如 Hyphen">
           <datalist id="customer-list"></datalist>
         </label>
         <label class="field">单号 NO.（时间戳）
@@ -331,7 +331,7 @@
       <span class="head-btns"><span class="hint" id="memo-count" style="margin:0"></span></span>
     </h2>
     <div class="memo-add">
-      <input id="memo-text" placeholder="要做什么？例如：给 Acme 发尾款水单，周五前催一次（回车即可添加）">
+      <input id="memo-text" placeholder="要做什么？例如：给 Hyphen 发尾款水单，周五前催一次（回车即可添加）">
       <input id="memo-due" type="date" title="提醒日期，可留空">
       <button id="memo-add" class="btn primary">添加</button>
     </div>
@@ -472,6 +472,14 @@
     <div class="card span2">
       <h2>更新记录</h2>
       <div class="changelog">
+        <div class="cl-item">
+          <b>v2026.12.03</b>
+          <ul>
+            <li><b>修复「日历 / 壁纸不会每天自动更新」</b>：重做每日自动任务，改为自带一次性服务 + 无头浏览器回传图片，不再依赖打开软件、也不依赖本地服务常驻；去掉会造成残留锁的固定临时文件，单次运行约 10 秒且带超时保护，卡住会自动退出。</li>
+            <li>自动模式强制读取 <b>assets\data.js</b> 最新快照；打开软件或服务晚启动时会自动重试同步，避免「壁纸天天重画、内容却是旧的」。</li>
+            <li>壁纸上的「今天」高亮、逾期天数、待办倒计时每天重算；<b>daily.log</b> 记录每次运行结果与快照新鲜度，方便排查。</li>
+          </ul>
+        </div>
         <div class="cl-item">
           <b>v2026.11.16</b>
           <ul>
